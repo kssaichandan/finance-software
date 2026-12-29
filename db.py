@@ -106,6 +106,14 @@ CREATE TABLE IF NOT EXISTS seizings (
     created_at          TEXT    DEFAULT (datetime('now'))
 );
 
+-- Borrower photos as JPEG data URLs. A separate table so that lists, which
+-- read whole borrower rows, never load the pictures.
+CREATE TABLE IF NOT EXISTS photos (
+    borrower_id         INTEGER PRIMARY KEY REFERENCES borrowers(id) ON DELETE CASCADE,
+    full                TEXT    NOT NULL,
+    thumb               TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_payments_borrower ON payments(borrower_id);
 CREATE INDEX IF NOT EXISTS idx_penalties_borrower ON penalties(borrower_id);
 CREATE INDEX IF NOT EXISTS idx_seizings_borrower ON seizings(borrower_id);
@@ -706,6 +714,31 @@ def distinct_values(column: str) -> list[str]:
             f"ORDER BY v COLLATE NOCASE"
         ).fetchall()
         return [r["v"] for r in rows]
+
+
+def get_photo(borrower_id: int) -> str:
+    """The large photo as a data URL, or '' if there is none."""
+    with connect() as conn:
+        row = conn.execute("SELECT full FROM photos WHERE borrower_id = ?",
+                           (borrower_id,)).fetchone()
+        return row["full"] if row else ""
+
+
+def photo_thumbs() -> dict[int, str]:
+    with connect() as conn:
+        return {r["borrower_id"]: r["thumb"] for r in
+                conn.execute("SELECT borrower_id, thumb FROM photos").fetchall()}
+
+
+def set_photo(borrower_id: int, full: str, thumb: str) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO photos (borrower_id, full, thumb) "
+                     "VALUES (?, ?, ?)", (borrower_id, full, thumb))
+
+
+def delete_photo(borrower_id: int) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM photos WHERE borrower_id = ?", (borrower_id,))
 
 
 def last_payment_date(borrower_id: int) -> str | None:

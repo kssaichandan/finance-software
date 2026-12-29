@@ -1,9 +1,15 @@
 """Python API exposed to the JavaScript frontend over local HTTP."""
 import calendar
 import csv
+import json
 import math
 import os
+import re
 import sqlite3
+import threading
+import time
+import urllib.parse
+import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -50,6 +56,9 @@ def _csv_safe(v) -> str:
 def _validate_borrower_core(data: dict):
     """Validate + coerce the numeric/date core of a borrower payload in place.
     Returns an error message string, or None if everything is OK."""
+    data["name"] = str(data.get("name") or "").strip()
+    if not data["name"]:
+        return "Name is required."
     if not _valid_iso_date(data.get("loan_date")):
         return "Loan Date is not a real calendar date."
     try:
@@ -70,6 +79,8 @@ def _validate_borrower_core(data: dict):
         return "Period must be a whole number of months."
     if period < 1:
         return "Period must be at least 1 month."
+    if period > 240:
+        return "Period can be at most 240 months."
     data["period_months"] = period
     return None
 
@@ -625,6 +636,7 @@ class API:
             "payments": payments,
             "penalties": penalties,
             "seizings": seizings,
+            "photo": db.get_photo(borrower_id),
             # Early full-closure amount (same formula as the Portfolio card).
             "settle": None if s.closed else models.settle_today_amount(s),
         }
@@ -677,6 +689,29 @@ class API:
             if guard:
                 return guard
             db.delete_borrower(int(borrower_id))
+            return {"success": True}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    # ---- Borrower photos -------------------------------------------------
+
+    def get_photo_thumbs(self) -> dict:
+        return db.photo_thumbs()
+
+    def set_photo(self, borrower_id: int, photo: dict | None) -> dict:
+        """Save {full, thumb} JPEG data URLs, or remove the photo when None.
+        The strict pattern also keeps anything but a picture out of the page."""
+        try:
+            bid = int(borrower_id)
+            if photo is None:
+                db.delete_photo(bid)
+                return {"success": True}
+            for size, limit in (("full", 1_000_000), ("thumb", 100_000)):
+                v = photo.get(size)
+                if not (isinstance(v, str) and len(v) <= limit
+                        and re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}", v)):
+                    return {"success": False, "error": "This photo cannot be saved. Try another one."}
+            db.set_photo(bid, photo["full"], photo["thumb"])
             return {"success": True}
         except Exception as e:
             return {"success": False, "error": str(e)}
@@ -948,6 +983,88 @@ class API:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
+    # ---- Route List (places in road order) -------------------------------
+
+    def get_routes(self) -> dict:
+        saved = json.loads(db.get_setting("routes", "") or "{}")
+        return {"routes": saved.get("routes", []), "links": saved.get("links", {}),
+                "pins": saved.get("pins", {}), "places": saved.get("places", [])}
+
+    def save_routes(self, data: dict) -> dict:
+        """Replace all saved routes. routes = lists of place names in road
+        order; links = {address: place} corrections made by the user;
+        pins = {place: [lat, lng]}; places = names that are on no route."""
+        def text(v, limit):
+            return isinstance(v, str) and 0 < len(v.strip()) <= limit
+
+        routes = data.get("routes") if isinstance(data, dict) else None
+        links = data.get("links") if isinstance(data, dict) else None
+        pins = data.get("pins") if isinstance(data, dict) else None
+        places = data.get("places") if isinstance(data, dict) else None
+        if not all((isinstance(routes, list), isinstance(links, dict),
+                    isinstance(pins, dict), isinstance(places, list))):
+            return {"success": False, "error": "Invalid route."}
+        for r in routes:
+            if not isinstance(r, list) or len(r) < 2:
+                return {"success": False, "error": "A route needs at least two places."}
+            if not all(text(p, 200) for p in r):
+                return {"success": False, "error": "A place name is empty or too long."}
+        if not all(text(p, 200) for p in places):
+            return {"success": False, "error": "A place name is empty or too long."}
+        if not all(text(k, 1000) and text(v, 200) for k, v in links.items()):
+            return {"success": False, "error": "Invalid address link."}
+        for k, v in pins.items():
+            if not (text(k, 200) and isinstance(v, list) and len(v) == 2
+                    and all(type(n) in (int, float) for n in v)
+                    and -90 <= v[0] <= 90 and -180 <= v[1] <= 180):
+                return {"success": False, "error": "Invalid map location."}
+        try:
+            db.set_setting("routes", json.dumps(
+                {"routes": routes, "links": links, "pins": pins, "places": places},
+                ensure_ascii=False))
+            return {"success": True}
+        except sqlite3.Error as e:
+            return {"success": False, "error": str(e)}
+
+    _find_lock = threading.Lock()
+    _find_cache: dict = {}
+
+    def find_place(self, query: str, near: list | None = None) -> dict:
+        """Look up one place name on OpenStreetMap (Nominatim) when the user
+        presses Search. Sends only that text and a rough area. Its usage policy
+        (https://operations.osmfoundation.org/policies/nominatim/) allows at
+        most 1 request a second and no bulk or as-you-type lookups, so do not
+        call this in a loop over addresses."""
+        q = str(query or "").strip()[:200]
+        if not q:
+            return {"success": False, "error": "Type a place name."}
+        params = {"q": q, "format": "jsonv2", "limit": 5, "countrycodes": "in"}
+        if near:
+            lat, lng = round(float(near[0]), 1), round(float(near[1]), 1)
+            params["viewbox"] = f"{lng - 1.5},{lat + 1.5},{lng + 1.5},{lat - 1.5}"
+        # Towns and villages first: a plain search for "Kolar" returns the middle
+        # of Kolar district, far from the town. Anything else only if none match.
+        with self._find_lock:
+            for extra in ({"featureType": "city"}, {}):
+                url = ("https://nominatim.openstreetmap.org/search?"
+                       + urllib.parse.urlencode({**params, **extra}))
+                if url not in self._find_cache:
+                    try:
+                        req = urllib.request.Request(url, headers={"User-Agent": "FinanceTracker/1.41"})
+                        with urllib.request.urlopen(req, timeout=10) as res:
+                            found = json.load(res)
+                        self._find_cache[url] = [
+                            {"name": x.get("name") or q, "full": x.get("display_name", ""),
+                             "lat": float(x["lat"]), "lng": float(x["lon"])} for x in found]
+                    except (OSError, ValueError, KeyError):
+                        return {"success": False,
+                                "error": "Place search is not available. Check the internet, or click the spot on the map."}
+                    finally:
+                        time.sleep(1)
+                if self._find_cache[url]:
+                    break
+            return {"success": True, "results": self._find_cache[url]}
+
     # ---- Auto-backup to a cloud-synced folder ----------------------------
 
     def detect_sync_folders(self) -> dict:
@@ -1062,6 +1179,7 @@ class API:
                     "payments": [_row(p) for p in db.list_payments(bid)],
                     "penalties": [_row(p) for p in db.list_penalties(bid)],
                     "seizings": [_row(p) for p in db.list_seizings(bid)],
+                    "photo": db.get_photo(bid),
                 })
             return {"success": True, "data": result}
         except Exception as e:

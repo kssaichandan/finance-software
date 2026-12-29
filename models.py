@@ -149,26 +149,30 @@ def compute_summary(borrower_row, today: date | None = None,
     expected_paid_by_today = min(expected_installments * installment, total_payable)
     overdue_amount = expected_paid_by_today - total_paid
 
-    # Days overdue counted from the last covered installment date
+    # Days overdue counted from the due date of the first unpaid installment
     days_overdue = 0
     if overdue_amount > 0.01 and expected_installments > 0:
         for i in range(1, expected_installments + 1):
             if total_paid < i * installment - 0.01:
-                first_missed = _add_months(loan_date, i - 1)
+                first_missed = _add_months(loan_date, i)
                 days_overdue = max(0, (today - first_missed).days)
                 break
 
-    # Auto-close when the balance is settled within a small FIXED rupee
-    # tolerance (covers per-installment rounding). A period-scaled tolerance
-    # would hide real balances on long loans. A loan the user deliberately
-    # re-opened (reopened flag) is never auto-closed again.
-    rounding_tol = 2.0
+    # Auto-close when the balance is settled. The EMI is a whole-rupee figure,
+    # so all EMIs together can come to a few rupees less than the total; that
+    # exact gap (at most half a rupee per EMI) is rounding, not money owed. A
+    # bigger gap means the user typed a lower EMI: that balance is real. A loan
+    # the user deliberately re-opened is never auto-closed again.
+    rounding_gap = total_payable - installment * period
+    rounding_tol = max(2.0, rounding_gap + 0.01) if rounding_gap <= period * 0.5 + 0.01 else 2.0
     try:
         reopened = bool(b["reopened"])
     except (IndexError, KeyError):
         reopened = False
     auto_paid = total_paid >= total_payable - rounding_tol
     closed = bool(b["closed"]) or (auto_paid and not reopened)
+    if auto_paid and closed:
+        remaining = 0.0
 
     # ── Schedule facts (read-only extras; see LoanSummary) ─────────────
     last_due = _add_months(loan_date, period) if period > 0 else loan_date

@@ -29,6 +29,13 @@ function emptyFieldSearch() {
 }
 let fieldSearch = emptyFieldSearch();   // Borrowers page boxes
 let _fsOpen = false;                    // Borrowers "Search by field" panel open?
+// Does a field contain a typed word? A word with digits also matches ignoring
+// dashes and spaces: KA06AB1234 finds KA-06-AB-1234.
+function hasWord(field, word) {
+  if (field.includes(word)) return true;
+  const w = /\d/.test(word) && _fsNorm(word);
+  return !!w && _fsNorm(field).includes(w);
+}
 const _fsNorm = v => (v || '').toString().toLowerCase().replace(/[\s\-\/.]/g, '');
 
 // True when borrower `s` matches every filled box in `fs`.
@@ -83,7 +90,8 @@ function defaultFilters() {
     due: 'any',             // any | today | tomorrow | d3 | d7 | within | pick
     pickDate: '',           // ISO yyyy-mm-dd, used when due === 'pick'
     dueWithin: '',          // custom: due within N days, used when due === 'within'
-    hasPenalty: false,
+    hasPenalty: false,      // a penalty entry is recorded
+    periodOver: false,      // still owing after the loan period, or cleared late
     hasSeizing: false,
     place: '',              // exact match on address
     showroom: '',
@@ -93,7 +101,8 @@ function defaultFilters() {
     custom: [],             // [{field, op, value}] — build-your-own, all ANDed
   };
 }
-let filters = defaultFilters();
+let filters = defaultFilters();     // of the screen being shown: Borrowers, or Route List
+let _otherFilters = defaultFilters();   // the other one's, swapped in by navigate()
 
 // Fields the build-your-own custom filter can target. type drives which
 // operators + value input are shown. All keys must exist on a summary object.
@@ -250,8 +259,7 @@ function openDatePicker(btn) {
   dp.onchange = () => {
     if (dp.value) {
       target.value = fmtDate(dp.value);
-      validateDateInput(target);
-      _formDirty = true;
+      target.dispatchEvent(new Event('input', { bubbles: true }));   // same as typing it
     }
   };
   try {
@@ -352,7 +360,7 @@ function searchBorrowers(list, q, limit) {
   const out = [];
   for (const s of list || []) {
     const fields = searchFields(s).map(x => x[1]);
-    if (!terms.every(t => fields.some(f => f.includes(t)))) continue;
+    if (!terms.every(t => fields.some(f => hasWord(f, t)))) continue;
     let score = 0;
     const n = (s.name || '').toLowerCase(), bk = (s.book_ref || '').toLowerCase();
     if (bk && bk === terms[0]) score -= 100;
@@ -464,7 +472,7 @@ function showroomDatalistHtml(id) {
 // True if a borrower has a penalty situation — either PENALTY DUE (loan still
 // running past its period with money owed) or PAID LATE (cleared after the
 // loan period). Same logic as the badge shown in the borrower detail page.
-function hasPenalty(s) {
+function periodOver(s) {
   if (s.penalty_state !== undefined) return !!s.penalty_state;   // server-computed
   if (!s.loan_date || !s.period_months) return false;
   const lastDue = jsAddMonths(s.loan_date, s.period_months);
@@ -472,6 +480,11 @@ function hasPenalty(s) {
   if (!s.closed && s.remaining > 0.01 && todayStr > lastDue) return true;   // PENALTY DUE
   if (s.last_payment_date && s.last_payment_date > lastDue) return true;    // PAID LATE
   return false;
+}
+
+// True if any penalty has been recorded against this borrower.
+function hasPenalty(s) {
+  return (s.total_penalties || 0) > 0.001;
 }
 
 // True if any seizing money has been recorded against this borrower.
@@ -483,10 +496,18 @@ function hasSeizing(s) {
 // Build a wa.me click-to-chat link. Assumes Indian numbers (prepends 91 to a
 // bare 10-digit number). Returns null if there's no usable number.
 function waHref(phone, text) {
-  const digits = (phone || '').toString().replace(/\D/g, '');
-  if (digits.length < 10) return null;
-  const num = digits.length === 10 ? '91' + digits : digits;
-  return `https://wa.me/${num}?text=${encodeURIComponent(text || '')}`;
+  const num = mobileNo(phone);
+  return num ? `https://wa.me/91${num}?text=${encodeURIComponent(text || '')}` : null;
+}
+// The first 10-digit mobile number in a phone box: "0" or "+91" in front is
+// dropped, and with two numbers typed the first one is used.
+function mobileNo(phone) {
+  for (const part of (phone || '').toString().split(/[,;\/&|\n]|\band\b/i)) {
+    const digits = part.replace(/\D/g, '').replace(/^0+/, '');
+    const m = /^(?:91(?=\d{10}))?([1-9]\d{9})(?:0?(?:91)?[1-9]\d{9})?$/.exec(digits);
+    if (m) return m[1];
+  }
+  return null;
 }
 // Opens WhatsApp with a polite prefilled reminder. `amountText` is already a
 // money() string. Values come from data-* attributes so names with quotes are safe.
@@ -505,16 +526,16 @@ function remindFromBtn(btn) {
 }
 
 // Jump to the Borrowers list pre-filtered to everyone overdue.
-function gotoOverdue() {
-  filters = defaultFilters();
-  filters.standing = 'overdue';
-  navigate('borrowers');
-}
+function gotoOverdue() { drill({ standing: 'overdue' }); }
 
 // Global search (sidebar) — open the Borrowers list filtered to the typed text.
 function globalSearchGo(v) {
+  if (!okToLeaveForm()) return;
   searchQuery = (v || '').trim();
+  receiptQuery = '';
   fieldSearch = emptyFieldSearch();
+  // The Borrowers filters are the "other" ones while the Route List is open.
+  if (currentView === 'route') _otherFilters = defaultFilters(); else filters = defaultFilters();
   hideGlobalResults();
   navigate('borrowers');
 }
@@ -708,8 +729,57 @@ function pickRecordPayment(i) {
 let _navSeq = 0;
 function staleNav(my) { return my !== _navSeq; }
 
+// Ask before a half-typed loan is thrown away. True = go ahead.
+function okToLeaveForm() {
+  if (currentView !== 'add' || !_formDirty) return true;
+  if (!confirm('This loan form is not saved. Leave it and lose what you typed?')) return false;
+  _formDirty = false;
+  return true;
+}
+
+// Something is typed in the payment / penalty / seizing popup.
+function popupTyped() {
+  return [...document.querySelectorAll('#modal-inner form input:not([type=radio]), #modal-inner form textarea, #modal-inner form select')]
+    .some(el => el.matches('.pb-receipt, .pb-amount, .pb-label, .pb-notes, .pb-showroom') ? el.value.trim()
+      : 'defaultValue' in el && el.value !== el.defaultValue);
+}
+// Esc or a click outside is often a slip, so it asks before losing typed text.
+function dismissModal() {
+  if (popupTyped() && !confirm('This is not saved. Close it and lose what you typed?')) return;
+  closeModal();
+}
+
+// Runs a form's save once: a second click while it is saving does nothing.
+let _saving = false;
+function saveOnce(save) {
+  return async (e, ...rest) => {
+    e.preventDefault();
+    if (_saving) return;
+    _saving = true;
+    try { await save(e, ...rest); } finally { _saving = false; }
+  };
+}
+
+// Ask before saving an entry that looks like a typing mistake. True = save it.
+// entries: [{ date, amount }]; pay = true also checks the amount against what
+// is left (old = the amount already saved for the payment being edited).
+async function okOddEntry(borrowerId, entries, pay, old = 0) {
+  const det = await api('get_borrower_detail', borrowerId);
+  if (!det) return true;
+  const today = todayISO(), loan = det.borrower.loan_date, odd = new Set();
+  for (const x of entries) {
+    if (x.date > today) odd.add(`The date ${fmtDate(x.date)} is in the future.`);
+    if (x.date < loan) odd.add(`The date ${fmtDate(x.date)} is before the loan date ${fmtDate(loan)}.`);
+  }
+  const left = det.summary.remaining + old, sum = entries.reduce((t, x) => t + x.amount, 0);
+  if (pay && sum > left + 2) odd.add(`${money(sum)} is more than the ${money(left)} left to pay.`);
+  return !odd.size || confirm('⚠ Please check:\n\n' + [...odd].join('\n') + '\n\nSave anyway?');
+}
+
 async function navigate(view) {
+  if (!okToLeaveForm()) return;
   _navSeq++;
+  if ((view === 'route') !== (currentView === 'route')) [filters, _otherFilters] = [_otherFilters, filters];
   currentView = view;
   hideGlobalResults();
   const gs = document.getElementById('global-search');
@@ -727,6 +797,7 @@ async function navigate(view) {
     else if (view === 'borrowers') await renderBorrowers();
     else if (view === 'add') renderAddBorrower();
     else if (view === 'collections') await renderCollections();
+    else if (view === 'route') await renderRoute();
     else if (view === 'portfolio') await renderPortfolio();
     else if (view === 'help') renderHelp();
     else if (view === 'settings') await renderSettings();
@@ -1172,6 +1243,9 @@ function setHelpLang(code) {
 }
 
 async function refreshCurrentView() {
+  const id = currentView === 'add' ? _editId : null;
+  if (id && okToLeaveForm()) { loadEditForm(id); return; }
+  if (id) return;
   await navigate(currentView);
 }
 
@@ -1279,6 +1353,7 @@ function backupBanner(b) {
 
 // ── Drill-down: open the Borrowers list with a filter already applied ──
 function drill(opts) {
+  if (!okToLeaveForm()) return;
   filters = defaultFilters();
   Object.assign(filters, opts || {});
   searchQuery = '';
@@ -1291,6 +1366,10 @@ function drillGroup(kind, name) {
   if (kind === 'showroom') drill({ showroom: name });
   else if (kind === 'place') drill({ place: name });
   else drill({ vehicleType: name });
+}
+function drillClosedThisMonth() {
+  const before = addDaysISO(todayISO().slice(0, 8) + '01', -1);
+  drill({ status: 'closed', custom: [{ field: 'last_payment_date', op: 'after', value: fmtDate(before) }] });
 }
 function drillDays(min, max) {
   const custom = [{ field: 'days_overdue', op: 'gte', value: String(min) }];
@@ -1631,7 +1710,7 @@ function dashBusiness(d) {
       </div>
     </div>
     <div class="mini-stats">
-      <div class="mini-stat clickable" onclick="drill({status:'closed'})"><b>${d.closed_this_month}</b> loan(s) fully paid this month</div>
+      <div class="mini-stat clickable" onclick="drillClosedThisMonth()"><b>${d.closed_this_month}</b> loan(s) fully paid this month</div>
       <div class="mini-stat"><b>${d.new_loans_month.count}</b> new loan(s) this month · ${money(d.new_loans_month.principal)}</div>
       <div class="mini-stat"><b>${money(m.net_month)}</b> net earnings this month <span class="t-muted">(interest + penalties − seizing)</span></div>
     </div>`;
@@ -1740,7 +1819,7 @@ function dashRisk(d) {
     </div>
     <div class="list-grid three">
       ${listCard('🚨 Loan period over, money still due', 'lc-danger', pe.count, peHtml,
-        pe.count ? `${money(pe.amount)} still owed · <a onclick="drill({hasPenalty:true, status:'active'})">See all →</a>` : '')}
+        pe.count ? `${money(pe.amount)} still owed · <a onclick="drill({periodOver:true, status:'active'})">See all →</a>` : '')}
       ${listCard('🏁 Loans ending in next 30 days', 'lc-warn', es.count, esHtml, '')}
       ${listCard('🚫 No payment made yet', 'lc-danger', np.count, npHtml, '')}
     </div>`;
@@ -1821,7 +1900,7 @@ const QUICK_CHIPS = [
   ['overdue',  '⚠ Overdue',           { standing: 'overdue' }],
   ['duetoday', '📅 Due today',        { due: 'today' }],
   ['week',     '⏰ Due in 7 days',    { due: 'd7' }],
-  ['pastend',  '🚨 Period over',      { status: 'active', hasPenalty: true }],
+  ['pastend',  '🚨 Period over',      { status: 'active', periodOver: true }],
   ['advance',  '⭐ Paid ahead',       { standing: 'advance' }],
   ['closed',   '✔ Closed',            { status: 'closed' }],
 ];
@@ -2054,6 +2133,33 @@ function renderReceiptMatchCard() {
 // Pure predicate — true if a summary should be shown given current filter+search.
 // Factored out so both the Borrowers list and the PDF export use the exact same logic.
 function passesBorrowerFilter(s, today, q) {
+  if (!passesFilterPanel(s, today)) return false;
+
+  // ── Search by field: each filled box must match its own field ──
+  if (!matchesFieldSearch(s, fieldSearch)) return false;
+
+  // Normal search box: each typed word must match at least one field, so you
+  // can start with the name and keep adding words (father / guarantor / place /
+  // showroom) to narrow down when several borrowers share the same name.
+  if (q) {
+    const fields = searchFields(s).map(x => x[1]);
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const matched = terms.every(t => fields.some(f => hasWord(f, t)));
+    if (!matched) return false;
+  }
+  // Dedicated receipt search box: check this borrower's receipts
+  if (receiptQuery) {
+    const lr = receiptQuery.toLowerCase();
+    const receipts = s.receipts || [];
+    const hit = receipts.some(p =>
+      ((p && (p.receipt_no || p)) || '').toString().toLowerCase().includes(lr));
+    if (!hit) return false;
+  }
+  return true;
+}
+
+// Just the Filters panel (also used by the Route List).
+function passesFilterPanel(s, today) {
   const f = filters;
 
   // ── Status (lifecycle) ──
@@ -2083,6 +2189,7 @@ function passesBorrowerFilter(s, today, q) {
 
   // ── Flags ──
   if (f.hasPenalty && !hasPenalty(s)) return false;
+  if (f.periodOver && !periodOver(s)) return false;
   if (f.hasSeizing && !hasSeizing(s)) return false;
 
   // ── Due-date window ──
@@ -2124,26 +2231,6 @@ function passesBorrowerFilter(s, today, q) {
     if (!matchesCustomCondition(s, c)) return false;
   }
 
-  // ── Search by field: each filled box must match its own field ──
-  if (!matchesFieldSearch(s, fieldSearch)) return false;
-
-  // Normal search box: each typed word must match at least one field, so you
-  // can start with the name and keep adding words (father / guarantor / place /
-  // showroom) to narrow down when several borrowers share the same name.
-  if (q) {
-    const fields = searchFields(s).map(x => x[1]);
-    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const matched = terms.every(t => fields.some(f => f.includes(t)));
-    if (!matched) return false;
-  }
-  // Dedicated receipt search box: check this borrower's receipts
-  if (receiptQuery) {
-    const lr = receiptQuery.toLowerCase();
-    const receipts = s.receipts || [];
-    const hit = receipts.some(p =>
-      ((p && (p.receipt_no || p)) || '').toString().toLowerCase().includes(lr));
-    if (!hit) return false;
-  }
   return true;
 }
 
@@ -2169,10 +2256,10 @@ function searchHint(s, q) {
   const base = searchFields(s).filter(x => !x[0]).map(x => x[1]);
   const hits = [];
   for (const t of terms) {
-    if (base.some(f => f.includes(t))) continue;
+    if (base.some(f => hasWord(f, t))) continue;
     for (const [k, lbl] of SEARCH_EXTRA) {
       const v = (s[k] || '').toString();
-      if (v && v.toLowerCase().includes(t) && !hits.some(h => h[0] === lbl)) hits.push([lbl, v]);
+      if (v && hasWord(v.toLowerCase(), t) && !hits.some(h => h[0] === lbl)) hits.push([lbl, v]);
     }
   }
   // Separate boxes for fields that are not columns in the table.
@@ -2230,6 +2317,7 @@ function activeFilterParts() {
     parts.push(bits.length ? 'Overdue ' + bits.join(' & ') : 'Overdue (custom)');
   }
   if (f.hasPenalty) parts.push('Has penalty');
+  if (f.periodOver) parts.push('Period over');
   if (f.hasSeizing) parts.push('Has seizing');
   const dueMap = { today: 'Due today', tomorrow: 'Due tomorrow', d3: 'Due in 3 days',
                    d7: 'Due in 7 days' };
@@ -2262,11 +2350,13 @@ function currentFilterLabel() {
 }
 
 function filterBorrowers(q) {
+  if (currentView === 'route') { drawRouteResults(); return; }   // panel is shared
   searchQuery = q;
   renderReceiptMatchCard();   // update the inline card whenever search changes
   const summaries = window._allSummaries || [];
   const tbody = document.getElementById('borrow-tbody');
   if (!tbody) return;
+  if (!_thumbs) loadThumbs().then(() => filterBorrowers(searchQuery)).catch(() => {});
   const today = todayISO();
 
   const rows = summaries.filter(s => passesBorrowerFilter(s, today, q));
@@ -2323,7 +2413,7 @@ function filterBorrowers(q) {
       <td class="td-check"><input type="checkbox" class="row-check" ${checked}
         onclick="event.stopPropagation(); toggleRowSelect(${s.borrower_id}, this.checked)"></td>
       <td>${bookRefTd}</td>
-      <td><strong>${esc(s.name)}</strong>${searchHint(s, q)}</td>
+      <td><div class="ph-name">${thumbHtml(s)}<div><strong>${esc(s.name)}</strong>${searchHint(s, q)}</div></div></td>
       <td>${esc(s.phone) || '—'}</td>
       <td><code style="font-size:12px">${esc(s.vehicle_no) || '—'}</code></td>
       <td>${fmtDate(s.loan_date)}</td>
@@ -2450,7 +2540,7 @@ function renderFilterPanel(sug) {
     </div>
     <div class="filter-body" ${open ? '' : 'style="display:none"'}>
     <div class="filter-grid">
-      <div class="filter-field">
+      <div class="filter-field ${currentView === 'route' ? 'hidden' : ''}">
         <label>Status</label>
         <select class="filter-select" onchange="setFilter('status', this.value)">
           <option value="everything" ${sel(f.status,'everything')}>Active + Closed</option>
@@ -2550,6 +2640,8 @@ function renderFilterPanel(sug) {
         <div class="filter-checks">
           <label class="filter-label"><input type="checkbox" ${f.hasPenalty ? 'checked' : ''}
             onchange="toggleFilterFlag('hasPenalty', this.checked)" /> Has penalty</label>
+          <label class="filter-label"><input type="checkbox" ${f.periodOver ? 'checked' : ''}
+            onchange="toggleFilterFlag('periodOver', this.checked)" /> Period over</label>
           <label class="filter-label"><input type="checkbox" ${f.hasSeizing ? 'checked' : ''}
             onchange="toggleFilterFlag('hasSeizing', this.checked)" /> Has seizing</label>
         </div>
@@ -2751,6 +2843,7 @@ function refreshCustomConditions() {
 
 function clearAllFilters() {
   filters = defaultFilters();
+  if (currentView === 'route') { drawRoute(); return; }
   renderBorrowers();   // rebuild the whole panel back to defaults
 }
 
@@ -2785,6 +2878,7 @@ async function exportBorrowersPDF() {
   loading(true);
   let result;
   try {
+    await loadVillages(targets.map(s => s.address));
     result = await api('get_borrowers_full', targets.map(s => s.borrower_id));
   } finally { loading(false); }
   if (!result || !result.success) {
@@ -2794,7 +2888,7 @@ async function exportBorrowersPDF() {
   const label = useSel
     ? `${targets.length} selected borrower${targets.length !== 1 ? 's' : ''}`
     : currentFilterLabel();
-  const html = buildBorrowersPdfHtml(result.data, label, targets.length);
+  const html = buildBorrowersPdfHtml(result.data, label, targets.length, 'name');
   const win = window.open('', '_blank', 'width=1100,height=800');
   if (!win) {
     toast('Pop-up blocked. Allow pop-ups for this app and try again.', 'error');
@@ -2809,9 +2903,24 @@ async function exportBorrowersPDF() {
 // PDF window. Landscape A4, compact per-borrower cards including every key field
 // + full payments / penalties / seizings tables. Auto-fires window.print() once
 // the document is loaded so Edge's "Save as PDF" dialog appears immediately.
-function buildBorrowersPdfHtml(items, filterLabel, count) {
+// byVillage: 'name' = one block per village A–Z, 'route' = villages in the order
+// they first appear in items, not given = no village blocks (single statement).
+function buildBorrowersPdfHtml(items, filterLabel, count, byVillage) {
   const todayStr = fmtDate(todayISO());
-  const cards = items.map((it, i) => borrowerPdfCard(it, i + 1)).join('');
+  const card = (it, i) => borrowerPdfCard(it, i + 1);
+  let cards = '';
+  if (byVillage) {
+    const places = rtPlaces(), by = new Map();
+    items.forEach(it => {
+      const k = rtPlaceOf(it.borrower.address, places);
+      if (!by.has(k)) by.set(k, { key: k, name: places.get(k) || 'Village not known', items: [] });
+      by.get(k).items.push(it);
+    });
+    const groups = [...by.values()];
+    if (byVillage === 'name') groups.sort((a, b) => !a.key - !b.key || a.name.localeCompare(b.name));
+    cards = villageIndexHtml(groups) + groups.map(g => `<section class="village"><div class="place"><h2>📍 ${esc(g.name)}</h2><b>${peopleText(g.items.length)}</b>
+      <span>Overdue <b>${money(rtSum(g.items, it => rtOwed(it.summary)))}</b></span></div>${g.items.map(card).join('')}</section>`).join('');
+  } else cards = items.map(card).join('');
   return `<!doctype html>
 <html><head><meta charset="utf-8">
 <title>Borrowers Export — ${esc(filterLabel)} — ${todayStr}</title>
@@ -2875,6 +2984,16 @@ function buildBorrowersPdfHtml(items, filterLabel, count) {
   table.mini td.amt { text-align: right; font-variant-numeric: tabular-nums; }
   table.mini th.amt { text-align: right; }
   .empty { font-size: 8pt; color: #888; font-style: italic; padding: 1mm 0; }
+  .top { display: flex; gap: 4mm; }
+  .top .facts { flex: 1; min-width: 0; }
+  ${VILLAGE_INDEX_CSS}
+  .village { margin-top: 6mm; }
+  .place { display: flex; align-items: center; gap: 8mm; background: #e8eefc; border: 1px solid #333; border-radius: 4px; padding: 1.5mm 4mm; margin-bottom: 2mm; font-size: 11pt; break-inside: avoid; break-after: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .place h2 { font-size: 14pt; margin: 0; flex: 1; }
+  .top .photo { width: 35mm; height: 45mm; object-fit: cover; border: 1px solid #888; border-radius: 2px; }
+  .nopic { border-style: dashed !important; color: #888; font-size: 7.5pt; line-height: 24mm; height: 24mm !important; width: 20mm !important; text-align: center; }
+  .qr { width: 27mm; text-align: center; font-size: 7.5pt; font-weight: 600; line-height: 1.2; }
+  .qr svg { width: 27mm; height: 27mm; display: block; }
 </style>
 </head>
 <body>
@@ -2901,7 +3020,7 @@ function buildBorrowersPdfHtml(items, filterLabel, count) {
 async function printBorrowerStatement(borrowerId) {
   loading(true);
   let result;
-  try { result = await api('get_borrowers_full', [borrowerId]); }
+  try { result = await api('get_borrowers_full', [borrowerId]); await loadVillages((result.data || []).map(x => x.borrower.address)); }
   catch (e) { return; }
   finally { loading(false); }
   if (!result || !result.success || !result.data || !result.data.length) {
@@ -2973,6 +3092,7 @@ function borrowerPdfCard(it, sl) {
       <div class="status ${statusClass}">${esc(s.status_label)}</div>
     </div>
 
+    <div class="top">${it.photo ? `<img class="photo" src="${it.photo}" alt="">` : '<div class="photo nopic">No photo</div>'}<div class="facts">
     <div class="row cols-3">
       <div class="kv"><span class="k">S/o:</span> <span class="v">${esc(b.father_name) || '—'}</span></div>
       <div class="kv"><span class="k">Phone:</span> <span class="v">${esc(phoneCombined)}</span></div>
@@ -3011,6 +3131,7 @@ function borrowerPdfCard(it, sl) {
       <div class="kv"><span class="k">Seizing Money Total:</span> <span class="v">${money(s.total_seizings || 0)}</span></div>
       <div class="kv"><span class="k">Guarantor:</span> <span class="v">${guarLine}</span></div>
     </div>
+    </div>${villageQrHtml(rtPlaceOf(b.address, rtPlaces()))}</div>
 
     ${pays.length > 0 ? `
       <div class="section-title">Payments (${pays.length})</div>
@@ -3038,6 +3159,8 @@ function borrowerPdfCard(it, sl) {
 // ── Add / Edit Borrower form ─────────────────────────────────────
 function renderAddBorrower(borrower = null) {
   const isEdit = !!borrower;
+  _editId = isEdit ? borrower.id : null;
+  _formPhoto = undefined;
   const b = borrower || {};
   const view = document.getElementById('view');
 
@@ -3066,6 +3189,7 @@ function renderAddBorrower(borrower = null) {
 
       <div class="form-section">
         <div class="form-section-title">Borrower</div>
+        <div class="ph-box ph-form" id="form-photo">${formPhotoHtml(b.photo)}</div>
         <div class="form-grid">
           <div class="form-group">
             <label>Name <span class="req">*</span></label>
@@ -3078,9 +3202,10 @@ function renderAddBorrower(borrower = null) {
           </div>
           <div class="form-group form-full">
             <label>Address</label>
-            <input class="form-control" name="address" list="dl-address" autocomplete="off"
-                   value="${esc(b.address)}" placeholder="Village, Post, Taluk…" />
-            <span class="form-hint">Type to see previously-used addresses.</span>
+            <input class="form-control" name="address" autocomplete="off"
+                   value="${esc(b.address)}" placeholder="Type or select the village"
+                   onfocus="openAddress(this)" onclick="if(!_cb)openAddress(this)" oninput="openAddress(this)" onkeydown="cbKey(event)" onblur="cbHide()" />
+            <span class="form-hint">Type a few letters and select the village. A street or colony can go before it.</span>
           </div>
           <div class="form-group">
             <label>Phone</label>
@@ -3158,8 +3283,9 @@ function renderAddBorrower(borrower = null) {
           </div>
           <div class="form-group form-full">
             <label>Guarantor Address</label>
-            <input class="form-control" name="guarantor_address" list="dl-guarantor_address" autocomplete="off"
-                   value="${esc(b.guarantor_address)}" placeholder="Guarantor's address" />
+            <input class="form-control" name="guarantor_address" autocomplete="off"
+                   value="${esc(b.guarantor_address)}" placeholder="Type or select the village"
+                   onfocus="openAddress(this)" onclick="if(!_cb)openAddress(this)" oninput="openAddress(this)" onkeydown="cbKey(event)" onblur="cbHide()" />
           </div>
         </div>
       </div>
@@ -3214,8 +3340,6 @@ function renderAddBorrower(borrower = null) {
         <button type="button" class="btn btn-outline" onclick="cancelBorrowerForm()">Cancel</button>
       </div>
 
-      <datalist id="dl-address"></datalist>
-      <datalist id="dl-guarantor_address"></datalist>
       <datalist id="dl-vehicle_type"></datalist>
       <datalist id="dl-showroom"></datalist>
       <datalist id="dl-father_name"></datalist>
@@ -3245,16 +3369,14 @@ function onInstallmentEdited(el) {
 }
 
 function cancelBorrowerForm() {
-  if (_formDirty && !confirm('Discard unsaved changes?')) return;
-  _formDirty = false;
-  navigate('borrowers');
+  navigate('borrowers');   // asks first if something was typed
 }
 
 async function loadSuggestions() {
   try {
     const sug = await api('get_suggestions');
-    for (const field of ['address', 'guarantor_address', 'vehicle_type',
-                         'showroom', 'father_name', 'guarantor_name']) {
+    loadAddressBoxes([...new Set([...sug.address, ...sug.guarantor_address])]);
+    for (const field of ['vehicle_type', 'showroom', 'father_name', 'guarantor_name']) {
       const dl = document.getElementById('dl-' + field);
       if (!dl || !sug[field]) continue;
       dl.innerHTML = sug[field].map(v => `<option value="${esc(v)}"></option>`).join('');
@@ -3295,6 +3417,10 @@ async function submitBorrower(e, existingId) {
     return;
   }
   data.loan_date = iso;
+  if (iso > todayISO() && !confirm(`⚠ The loan date ${fmtDate(iso)} is in the future.\n\nSave anyway?`)) {
+    btn.disabled = false; btn.textContent = existingId ? '💾 Save Changes' : '✅ Create Loan';
+    return;
+  }
 
   const dup = await findVehicleDuplicates(data, existingId);
   if (dup && !confirm(dup + '\n\nSave anyway?')) {
@@ -3317,6 +3443,7 @@ async function submitBorrower(e, existingId) {
 
   if (result.success) {
     _formDirty = false;
+    if (_formPhoto !== undefined) await savePhoto(existingId || result.id, _formPhoto);
     toast(existingId ? 'Borrower updated.' : 'Loan created successfully!', 'success');
     navigate('borrowers');
   } else {
@@ -3430,7 +3557,8 @@ async function showDetail(borrowerId) {
 
   document.getElementById('modal-inner').innerHTML = `
     <div class="detail-header">
-      <div>
+      ${detailPhotoHtml(b.id, data.photo)}
+      <div class="detail-who">
         <div class="detail-name">${esc(b.name)}</div>
         ${penaltyAlert}
         <div class="detail-meta">
@@ -3502,7 +3630,7 @@ async function showDetail(borrowerId) {
         data-amt="${esc(money(s.is_overdue ? s.overdue_amount : s.installment_amount))}"
         data-kind="${s.is_overdue ? 'overdue' : 'due'}" onclick="remindFromBtn(this)">💬 Remind</button>` : ''}
       <button class="btn btn-sm btn-outline" onclick="printBorrowerStatement(${b.id})">🖨 Print</button>
-      <button class="btn btn-sm btn-outline" onclick="closeModal(); navigate('add'); loadEditForm(${b.id})">✏ Edit</button>
+      <button class="btn btn-sm btn-outline" onclick="editBorrower(${b.id})">✏ Edit</button>
       ${closedBtn}
     </div>
 
@@ -3720,8 +3848,7 @@ function buildPaymentBlocks(count, preset) {
   if (cnt && String(count) !== cnt.value) cnt.value = count;
 }
 
-async function submitPaymentBatch(e, borrowerId) {
-  e.preventDefault();
+const submitPaymentBatch = saveOnce(async (e, borrowerId) => {
   const rows = _readPaymentBlocks();
   const payments = [];
   for (let i = 0; i < rows.length; i++) {
@@ -3740,15 +3867,16 @@ async function submitPaymentBatch(e, borrowerId) {
       showroom: row.showroom || '',
     });
   }
+  if (!await okOddEntry(borrowerId, payments.map(x => ({ date: x.payment_date, amount: x.amount })), true)) return;
   const r = await api('add_payments_batch', borrowerId, payments);
   if (r.success) {
     _viewDirty = true;
     toast(`${r.count} payment(s) saved!`, 'success');
-    showDetail(borrowerId);
+    await showDetail(borrowerId);
   } else {
     showApiError(r);
   }
-}
+});
 
 function showAddPenalty(borrowerId) {
   const today = todayDDMMYY();
@@ -3790,18 +3918,18 @@ function showAddPenalty(borrowerId) {
     </div>`;
 }
 
-async function submitPenalty(e, borrowerId) {
-  e.preventDefault();
+const submitPenalty = saveOnce(async (e, borrowerId) => {
   const fd = new FormData(e.target);
   const data = { borrower_id: borrowerId };
   fd.forEach((v, k) => { data[k] = v; });
   const iso = parseUserDate(data.charge_date);
   if (!iso) { toast('Charge Date invalid. Use dd-mm-yy.', 'error'); return; }
   data.charge_date = iso;
+  if (!await okOddEntry(borrowerId, [{ date: iso, amount: 0 }], false)) return;
   const result = await api('add_penalty', data);
-  if (result.success) { _viewDirty = true; toast('Penalty saved!', 'success'); showDetail(borrowerId); }
+  if (result.success) { _viewDirty = true; toast('Penalty saved!', 'success'); await showDetail(borrowerId); }
   else toast('Error: ' + result.error, 'error');
-}
+});
 
 // ── Delete payment / penalty ─────────────────────────────────────
 // Fetch one sub-record (payment/penalty/seizing) so a delete can offer Undo.
@@ -3918,18 +4046,19 @@ async function showEditPayment(paymentId, borrowerId) {
   openModal();
 }
 
-async function submitEditPayment(e, paymentId, borrowerId) {
-  e.preventDefault();
+const submitEditPayment = saveOnce(async (e, paymentId, borrowerId) => {
   const data = {};
   new FormData(e.target).forEach((v, k) => { data[k] = v; });
   if (!data.payment_mode) data.payment_mode = '';   // allow clearing
   const iso = parseUserDate(data.payment_date);
   if (!iso) { toast('Payment Date invalid. Use dd-mm-yy.', 'error'); return; }
   data.payment_date = iso;
+  const was = parseFloat(e.target.querySelector('[name=amount]').defaultValue) || 0;
+  if (!await okOddEntry(borrowerId, [{ date: iso, amount: parseFloat(data.amount) || 0 }], true, was)) return;
   const r = await api('update_payment', paymentId, data);
-  if (r.success) { _viewDirty = true; toast('Payment updated!', 'success'); showDetail(borrowerId); }
+  if (r.success) { _viewDirty = true; toast('Payment updated!', 'success'); await showDetail(borrowerId); }
   else showApiError(r);
-}
+});
 
 async function showEditPenalty(penaltyId, borrowerId) {
   let detail;
@@ -3973,17 +4102,17 @@ async function showEditPenalty(penaltyId, borrowerId) {
   openModal();
 }
 
-async function submitEditPenalty(e, penaltyId, borrowerId) {
-  e.preventDefault();
+const submitEditPenalty = saveOnce(async (e, penaltyId, borrowerId) => {
   const data = {};
   new FormData(e.target).forEach((v, k) => { data[k] = v; });
   const iso = parseUserDate(data.charge_date);
   if (!iso) { toast('Charge Date invalid. Use dd-mm-yy.', 'error'); return; }
   data.charge_date = iso;
+  if (!await okOddEntry(borrowerId, [{ date: iso, amount: 0 }], false)) return;
   const r = await api('update_penalty', penaltyId, data);
-  if (r.success) { _viewDirty = true; toast('Penalty updated!', 'success'); showDetail(borrowerId); }
+  if (r.success) { _viewDirty = true; toast('Penalty updated!', 'success'); await showDetail(borrowerId); }
   else toast('Error: ' + r.error, 'error');
-}
+});
 
 // ── Seizing money (O/D recovery costs) ───────────────────────────
 function showAddSeizing(borrowerId) {
@@ -4022,18 +4151,18 @@ function showAddSeizing(borrowerId) {
     </div>`;
 }
 
-async function submitSeizing(e, borrowerId) {
-  e.preventDefault();
+const submitSeizing = saveOnce(async (e, borrowerId) => {
   const fd = new FormData(e.target);
   const data = { borrower_id: borrowerId };
   fd.forEach((v, k) => { data[k] = v; });
   const iso = parseUserDate(data.seizing_date);
   if (!iso) { toast('Date invalid. Use dd-mm-yy.', 'error'); return; }
   data.seizing_date = iso;
+  if (!await okOddEntry(borrowerId, [{ date: iso, amount: 0 }], false)) return;
   const result = await api('add_seizing', data);
-  if (result.success) { _viewDirty = true; toast('Seizing money saved!', 'success'); showDetail(borrowerId); }
+  if (result.success) { _viewDirty = true; toast('Seizing money saved!', 'success'); await showDetail(borrowerId); }
   else toast('Error: ' + result.error, 'error');
-}
+});
 
 function deleteSeizing(seizingId, borrowerId) {
   requirePasswordThen(
@@ -4097,17 +4226,17 @@ async function showEditSeizing(seizingId, borrowerId) {
   openModal();
 }
 
-async function submitEditSeizing(e, seizingId, borrowerId) {
-  e.preventDefault();
+const submitEditSeizing = saveOnce(async (e, seizingId, borrowerId) => {
   const data = {};
   new FormData(e.target).forEach((v, k) => { data[k] = v; });
   const iso = parseUserDate(data.seizing_date);
   if (!iso) { toast('Date invalid. Use dd-mm-yy.', 'error'); return; }
   data.seizing_date = iso;
+  if (!await okOddEntry(borrowerId, [{ date: iso, amount: 0 }], false)) return;
   const r = await api('update_seizing', seizingId, data);
-  if (r.success) { _viewDirty = true; toast('Seizing money updated!', 'success'); showDetail(borrowerId); }
+  if (r.success) { _viewDirty = true; toast('Seizing money updated!', 'success'); await showDetail(borrowerId); }
   else toast('Error: ' + r.error, 'error');
-}
+});
 
 // ── Close / reopen loan ──────────────────────────────────────────
 async function confirmCloseLoan(borrowerId) {
@@ -4150,13 +4279,21 @@ function confirmDeleteBorrower(btn) {
 }
 
 // ── Edit borrower (from detail modal) ───────────────────────────
+let _editId = null;        // borrower open in the Edit form (null = New Loan)
+function editBorrower(id) {
+  if (!okToLeaveForm()) return;
+  closeModal();
+  navigate('add');
+  loadEditForm(id);
+}
+
 async function loadEditForm(borrowerId) {
   loading(true);
   let data;
   try { data = await api('get_borrower_detail', borrowerId); }
   finally { loading(false); }
   if (!data) return;
-  renderAddBorrower(data.borrower);
+  if (currentView === 'add') renderAddBorrower({ ...data.borrower, photo: data.photo });
 }
 
 // ── CSV Export ───────────────────────────────────────────────────
@@ -4177,11 +4314,12 @@ function openModal() {
 function closeModal() {
   document.getElementById('modal-overlay').classList.add('hidden');
   document.getElementById('modal-inner').innerHTML = '';
-  if (_viewDirty) { _viewDirty = false; refreshCurrentView(); }
+  // Never redraw a loan form behind the popup: it would empty what is typed.
+  if (_viewDirty) { _viewDirty = false; if (currentView !== 'add') refreshCurrentView(); }
 }
 
 function handleOverlayClick(e) {
-  if (e.target === document.getElementById('modal-overlay')) closeModal();
+  if (e.target === document.getElementById('modal-overlay')) dismissModal();
 }
 
 // Cancel a password prompt and run its onCancel (e.g. to revert a toggle).
@@ -4194,7 +4332,7 @@ function pwCancel() {
 
 // ── Keyboard shortcuts ───────────────────────────────────────────
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') closeModal();
+  if (e.key === 'Escape') dismissModal();
   if (e.key === 'F5') { e.preventDefault(); refreshCurrentView(); }
 });
 

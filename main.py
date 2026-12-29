@@ -28,7 +28,7 @@ MUTATING_METHODS = frozenset({
     "add_payment", "add_payments_batch", "update_payment", "delete_payment",
     "add_penalty", "update_penalty", "delete_penalty",
     "add_seizing", "update_seizing", "delete_seizing",
-    "close_loan", "reopen_loan",
+    "close_loan", "reopen_loan", "save_routes", "set_photo",
 })
 
 
@@ -83,6 +83,7 @@ def _free_port() -> int:
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js":   "application/javascript; charset=utf-8",
+    ".mjs":  "application/javascript; charset=utf-8",
     ".css":  "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
     ".svg":  "image/svg+xml",

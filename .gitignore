@@ -1,5 +1,7 @@
 # Database — contains real borrower data, never commit
 finance.db
+*.db
+*.db-journal
 
 # PyInstaller build output
 dist/

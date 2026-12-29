@@ -1,6 +1,6 @@
 # Finance Tracker
 
-A Windows desktop app for tracking vehicle / personal loans you give to borrowers — installment payments, overdue amounts, penalties, and per-borrower history. **No internet required. All data stays on your computer in a single `finance.db` file.**
+A Windows desktop app for tracking vehicle / personal loans you give to borrowers — installment payments, overdue amounts, penalties, and per-borrower history. **No internet required (only the optional map view uses it). All data stays on your computer in a single `finance.db` file.**
 
 ---
 
@@ -37,6 +37,9 @@ A fresh empty `finance.db` is created on first run, in the same folder as the `.
 
 ## Features
 
+- **v1.41 Around a place:** Route List opens with every borrower within 50 km of Pavagada in all directions, nearest first, with distance and direction. The distance (5 to 100 km, straight line) and the place can be changed. Addresses the app is unsure about are listed under *Check the village*
+- **v1.41 Route List:** save the villages on a road once, then pick From and To to see every borrower between them in road order (not paid / 30, 60, 90 days late / no payment this month / all running loans, plus the full Filters panel) and print the list or full details, for everyone or only the ticked borrowers. Works offline. A **Map** view (needs internet, free, no key) shows the same places as pins; set each village's location once by search or click. Villages near the line between two places are found automatically, and **Import villages** loads a prepared villages file
+- **v1.41 Photos and QR codes:** add a photo to each borrower (New Loan, Edit, or the borrower screen); it shows in lists and PDFs. PDFs also carry a QR code per village that starts Google Maps directions when scanned
 - **v1.40 Search by field:** separate boxes for Name, Phone, Vehicle No, Book No, Key No, Engine No, Chassis No, Serial No, Father, Guarantor and Place (Borrowers page and Record Payment), alongside the all-in-one search
 - **v1.39 (1.37 look):** Dashboard tabs — *Today* (original layout + collected today, this month, next 7 days, payments just entered), *Business Overview* (money lent / collected / balance, profit & net earnings, this vs last month, 12-month charts, payment modes, loan health), *Overdue & Risk* (ageing, EMIs behind, biggest dues, period over, ending soon, never paid) and *Showroom & Area*; every box clicks through to its borrowers
 - **₹ Record Payment** from any screen, **live sidebar search**, **Collections (day book)** with totals by mode and by day, Excel and Print; one-click filter buttons and totals on Borrowers; backup reminder
@@ -48,6 +51,7 @@ A fresh empty `finance.db` is created on first run, in the same folder as the `.
 - Borrowers list with filters: All Active, Overdue (any), **Overdue > 1/2/3 months**, **Overdue > ₹1k/₹5k**, **Custom (set your own thresholds)**, Due in N days, Pick Date
 - **Unique Book No / S.No** and **unique payment Receipt No** (when filled)
 - Edit / delete individual payments and penalties
+- **v1.41 Village list:** all Karnataka villages and the nearby Andhra Pradesh mandals (41,000+) are included with their locations. Type or select them in every address box; no internet needed. PDFs have one block per village. Data © OpenStreetMap contributors and DataMeet Community, ODbL 1.0 (`web/villages-list.json`)
 - Autocomplete suggestions for Address, Vehicle Type, Showroom, names
 - Auto-close loans once fully paid (with rounding tolerance)
 - Export overdue list to CSV (saved into your Downloads folder, timestamped)
@@ -141,6 +145,10 @@ finance software/
     ├── index.html   # App shell
     ├── style.css    # Styling
     ├── app.js       # All UI logic and state
+    ├── route.js     # Route List screen
+    ├── routemap.js  # Route List: Map view
+    ├── photo.js     # Borrower photos and village QR codes
+    ├── vendor/      # MapLibre GL JS 6.23.1 (BSD-3-Clause), qrcode-generator 2.0.4 (MIT)
     └── help.js      # Translated help content (7 languages)
 ```
 
