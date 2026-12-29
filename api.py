@@ -1,6 +1,7 @@
 """Python API exposed to the JavaScript frontend over local HTTP."""
 import calendar
 import csv
+import hashlib
 import json
 import math
 import os
@@ -8,6 +9,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
@@ -41,6 +43,13 @@ def _clean_amount(v, field: str = "Amount", allow_zero: bool = False) -> float:
     if x < 0 or (x == 0 and not allow_zero):
         raise ValueError(f"{field} must be greater than 0.")
     return x
+
+
+def _place_key(name) -> str:
+    """Same as rtKey() in route.js: a place name without case, punctuation or
+    extra spaces. Marks (M) are kept, as Indian scripts need them."""
+    s = unicodedata.normalize("NFC", str(name or "")).lower()
+    return " ".join("".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in s).split())
 
 
 def _csv_safe(v) -> str:
@@ -1025,6 +1034,41 @@ class API:
             return {"success": True}
         except sqlite3.Error as e:
             return {"success": False, "error": str(e)}
+
+    def load_villages_file(self) -> bool:
+        """Import the user's villages.json, so nobody has to use "Import
+        villages" by hand. It is looked for beside finance.db, then in
+        %LOCALAPPDATA%\\FinanceTracker, so a freshly downloaded version finds it
+        too (it holds borrowers' addresses, so it is never in the download).
+        It only adds: what is already set up stays.
+        Each version of the file is loaded once per database, so a place the
+        user removes later does not come back. True if something was loaded."""
+        local = os.environ.get("LOCALAPPDATA")
+        spots = [Path(db.DB_PATH).with_name("villages.json")]
+        if local:
+            spots.append(Path(local) / "FinanceTracker" / "villages.json")
+        path = next((p for p in spots if p.is_file()), None)
+        if path is None:
+            return False
+        raw = path.read_bytes()
+        stamp = hashlib.sha256(raw).hexdigest()
+        if db.get_setting("villages_file", "") == stamp:
+            return False
+        new = json.loads(raw.decode("utf-8-sig"))
+        old = self.get_routes()
+        have = {_place_key(p) for r in old["routes"] + [old["places"]] for p in r}
+        known = [[_place_key(p) for p in r] for r in old["routes"]]
+        result = self.save_routes({
+            "routes": old["routes"] + [r for r in new["routes"]
+                                       if [_place_key(p) for p in r] not in known],
+            "links": {**new["links"], **old["links"]},
+            "pins": {**new["pins"], **old["pins"]},
+            "places": old["places"] + [p for p in new["places"] if _place_key(p) not in have],
+        })
+        if not result["success"]:
+            raise ValueError("villages.json: " + result["error"])
+        db.set_setting("villages_file", stamp)
+        return True
 
     _find_lock = threading.Lock()
     _find_cache: dict = {}
