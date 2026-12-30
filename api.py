@@ -646,6 +646,7 @@ class API:
             "penalties": penalties,
             "seizings": seizings,
             "photo": db.get_photo(borrower_id),
+            "guarantor_photo": db.get_guarantor_photo(borrower_id),
             # Early full-closure amount (same formula as the Portfolio card).
             "settle": None if s.closed else models.settle_today_amount(s),
         }
@@ -707,20 +708,26 @@ class API:
     def get_photo_thumbs(self) -> dict:
         return db.photo_thumbs()
 
-    def set_photo(self, borrower_id: int, photo: dict | None) -> dict:
+    def set_photo(self, borrower_id: int, photo: dict | None, who: str = "owner") -> dict:
         """Save {full, thumb} JPEG data URLs, or remove the photo when None.
+        who: 'owner' (the borrower, who owns the bike) or 'guarantor'.
         The strict pattern also keeps anything but a picture out of the page."""
         try:
             bid = int(borrower_id)
+            if who not in ("owner", "guarantor"):
+                return {"success": False, "error": "Unknown photo."}
             if photo is None:
-                db.delete_photo(bid)
+                (db.delete_photo if who == "owner" else db.delete_guarantor_photo)(bid)
                 return {"success": True}
             for size, limit in (("full", 1_000_000), ("thumb", 100_000)):
                 v = photo.get(size)
                 if not (isinstance(v, str) and len(v) <= limit
                         and re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}", v)):
                     return {"success": False, "error": "This photo cannot be saved. Try another one."}
-            db.set_photo(bid, photo["full"], photo["thumb"])
+            if who == "owner":
+                db.set_photo(bid, photo["full"], photo["thumb"])
+            else:
+                db.set_guarantor_photo(bid, photo["full"])
             return {"success": True}
         except Exception as e:
             return {"success": False, "error": str(e)}
@@ -1094,7 +1101,7 @@ class API:
                        + urllib.parse.urlencode({**params, **extra}))
                 if url not in self._find_cache:
                     try:
-                        req = urllib.request.Request(url, headers={"User-Agent": "FinanceTracker/1.41"})
+                        req = urllib.request.Request(url, headers={"User-Agent": "FinanceTracker/1.42"})
                         with urllib.request.urlopen(req, timeout=10) as res:
                             found = json.load(res)
                         self._find_cache[url] = [
@@ -1224,6 +1231,8 @@ class API:
                     "penalties": [_row(p) for p in db.list_penalties(bid)],
                     "seizings": [_row(p) for p in db.list_seizings(bid)],
                     "photo": db.get_photo(bid),
+                    "guarantor_photo": db.get_guarantor_photo(bid),
+                    "settle": None if s.closed else models.settle_today_amount(s),
                 })
             return {"success": True, "data": result}
         except Exception as e:

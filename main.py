@@ -32,10 +32,21 @@ MUTATING_METHODS = frozenset({
 })
 
 
-# Updated by every request and every heartbeat. If no activity for
-# IDLE_TIMEOUT seconds (browser window closed), the process exits.
+# When may the process exit? The open window holds one request (/alive) for as
+# long as it exists. Timers cannot be relied on for this: Edge slows them down or
+# stops them in a minimized or covered window, which used to look like "closed".
 LAST_ACTIVITY = time.time()
-IDLE_TIMEOUT = 30.0  # seconds (heartbeat is every 5s; tolerate brief stalls)
+LIVE_WINDOWS = 0          # /alive requests open right now
+WINDOW_SEEN = False       # at least one window has connected
+BYE_AT = 0.0              # when a window reported that it is closing (0 = none)
+_live_lock = threading.Lock()
+
+ALIVE_TICK = 2.0          # a closed window is noticed at the next tick
+BYE_TIMEOUT = 8.0         # closed properly (long enough for a page reload)
+START_TIMEOUT = 180.0     # the browser never showed the app
+# The window went away without saying goodbye: Edge crashed, or put it to sleep
+# to save memory and will load it again when the user comes back.
+LOST_TIMEOUT = 8 * 3600.0
 
 # Fresh per-process random token. Embedded into index.html when served, and
 # required on every API/heartbeat request. Protects against CSRF and against
@@ -43,9 +54,22 @@ IDLE_TIMEOUT = 30.0  # seconds (heartbeat is every 5s; tolerate brief stalls)
 SESSION_TOKEN = secrets.token_urlsafe(24)
 
 
-def _touch() -> None:
-    global LAST_ACTIVITY
+def _touch(opened: bool = False) -> None:
+    """Note activity. It takes back a goodbye, except in the first seconds: then
+    it may be a request the closing window had already sent. opened = a page is
+    being loaded, so a window is certainly there (e.g. a reload)."""
+    global LAST_ACTIVITY, BYE_AT
     LAST_ACTIVITY = time.time()
+    if opened or LAST_ACTIVITY - BYE_AT > 3:
+        BYE_AT = 0.0
+
+
+def _should_exit(now: float) -> bool:
+    if LIVE_WINDOWS > 0:
+        return False
+    limit = (BYE_TIMEOUT if BYE_AT else
+             LOST_TIMEOUT if WINDOW_SEEN else START_TIMEOUT)
+    return now - LAST_ACTIVITY > limit
 
 
 def _base_dir() -> str:
@@ -97,6 +121,10 @@ def build_handler(api):
     web_root = os.path.join(_base_dir(), "web")
 
     class Handler(BaseHTTPRequestHandler):
+        # Keep connections open between requests. With a new connection for every
+        # request, Windows now and then refuses one, and that click fails.
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, *_a, **_kw):
             pass  # silence default access log
 
@@ -110,8 +138,29 @@ def build_handler(api):
             self.end_headers()
             self.wfile.write(body)
 
+        def _hold_open(self):
+            """Answer one byte at a time until the window goes away."""
+            global LIVE_WINDOWS, WINDOW_SEEN
+            with _live_lock:
+                LIVE_WINDOWS += 1
+                WINDOW_SEEN = True
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")     # no length: ends with the window
+                self.end_headers()
+                while True:
+                    self.wfile.write(b".")
+                    time.sleep(ALIVE_TICK)
+            except OSError:
+                pass                    # window closed
+            finally:
+                with _live_lock:
+                    LIVE_WINDOWS -= 1
+
         def do_GET(self):
-            _touch()
+            _touch(opened=True)
             path = urlparse(self.path).path
             if path == "/" or path == "":
                 path = "/index.html"
@@ -156,6 +205,7 @@ def build_handler(api):
             except TypeError:
                 ok = False  # non-ASCII header → fail closed, never crash
             if not ok:
+                self.close_connection = True    # its body is left unread
                 self._send(403, "Forbidden")
                 return
             _touch()
@@ -163,12 +213,22 @@ def build_handler(api):
             if path == "/heartbeat":
                 self._send(200, b"ok", "text/plain")
                 return
+            if path == "/alive":
+                self._hold_open()
+                return
+            if path == "/bye":
+                global BYE_AT
+                self._send(200, b"ok", "text/plain")
+                BYE_AT = time.time()
+                return
             if not path.startswith("/api/"):
+                self.close_connection = True
                 self._send(404, "Not found")
                 return
             method_name = path[len("/api/"):]
             method = getattr(api, method_name, None)
             if not callable(method):
+                self.close_connection = True
                 self._send(404, f"No such API method: {method_name}")
                 return
             try:
@@ -229,11 +289,41 @@ def _acquire_single_instance_lock(port: int = 54123) -> bool:
     """Ensure only one copy of Finance Tracker runs at a time.
     Binds a dedicated localhost control socket. If already bound, another instance is running."""
     global _SINGLE_INSTANCE_SOCKET
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.bind(("127.0.0.1", port))
+        s.listen(4)
         _SINGLE_INSTANCE_SOCKET = s
         return True
+    except OSError:
+        s.close()
+        return False
+
+
+def _serve_second_starts(url: str) -> None:
+    """The user started the app again while this copy is running. If its window
+    is gone, open it again; otherwise the new copy says it is already open."""
+    while True:
+        try:
+            conn, _ = _SINGLE_INSTANCE_SOCKET.accept()
+        except OSError:
+            return
+        with conn:
+            try:
+                if LIVE_WINDOWS > 0:
+                    conn.sendall(b"open")
+                else:
+                    _touch()
+                    _launch_browser(url)
+                    conn.sendall(b"reopened")
+            except OSError:
+                pass
+
+
+def _running_copy_reopened(port: int = 54123) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+            return s.recv(16) == b"reopened"
     except OSError:
         return False
 
@@ -243,6 +333,8 @@ def main():
     from api import API
 
     if not _acquire_single_instance_lock():
+        if _running_copy_reopened():
+            sys.exit(0)
         try:
             import ctypes
             ctypes.windll.user32.MessageBoxW(
@@ -290,32 +382,22 @@ def main():
 
     url = f"http://127.0.0.1:{port}/"
     _launch_browser(url)
+    threading.Thread(target=_serve_second_starts, args=(url,), daemon=True).start()
 
-    # Watchdog: exit when the browser window stops sending heartbeats.
-    # Frontend pings /heartbeat every 5s; if we see no activity for IDLE_TIMEOUT
-    # seconds, assume the window was closed and shut the process down.
-    # Grace period at startup so the page has time to load and start pinging.
+    # Watchdog: exit once the window is closed (see _should_exit).
     _touch()  # reset clock at startup
-    grace_until = time.time() + 15.0
     last_tick = time.monotonic()
     try:
         while True:
-            time.sleep(3)
+            time.sleep(1)
             now_mono = time.monotonic()
-            # If far more than our 3s nap elapsed, the machine was suspended
-            # (laptop sleep). Don't count that gap as idle — treat the resume as
-            # fresh activity so we don't kill a window the user still has open.
+            # If far more than our nap elapsed, the machine was suspended
+            # (laptop sleep). Don't count that gap as idle.
             if now_mono - last_tick > 30:
-                last_tick = now_mono
                 _touch()
-                grace_until = time.time() + 5.0
-                continue
             last_tick = now_mono
-            now = time.time()
-            if now < grace_until:
-                continue
-            if now - LAST_ACTIVITY > IDLE_TIMEOUT:
-                # Browser closed (or never opened) — exit cleanly.
+            if _should_exit(time.time()):
+                autobackup.finish()    # e.g. a payment saved just before closing
                 return
     except KeyboardInterrupt:
         return

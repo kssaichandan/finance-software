@@ -946,73 +946,73 @@ window.HELP_CONTENT = {
   }
 })();
 
-// ── v1.41: Route List ──
+// ── v1.42: Route List ──
 (function () {
   const S = {
-    en: { h: '🛣 New in v1.41 — Route List', body: `<ul>
+    en: { h: '🛣 New in v1.42 — Route List', body: `<ul>
       <li>Open <b>Route List</b>. Every village of Karnataka is already inside. If an address is under <b>Village needed</b>, type or select its village.</li>
-      <li><b>🎯 Around a place</b> shows everyone within 50 km of Pavagada, in all directions. You can change the km and the place.</li>
+      <li><b>🎯 Around a place</b> shows everyone within 50 km of Pavagada, in all directions. Change the place or the km. For any other distance choose <b>Custom…</b> and type it.</li>
       <li><b>❓ Check the village</b> lists addresses the app is not sure about. Select the right village, or click <b>✓ This is right</b>.</li>
       <li><b>🛣 Between two places:</b> type or choose <b>From</b> and <b>To</b> to see the borrowers in villages near the line between them. If the road bends away, click <b>+ Add route</b> and type its villages in order.</li>
-      <li>Use the buttons (<b>Not paid</b>, <b>≥ 90 days late</b> and more) and the same <b>🔧 Filters</b> panel as the Borrowers page.</li>
-      <li>Tick borrowers to print only those. <b>Print list</b> gives one table for each village, with the number of people in it. <b>Print full details</b> also includes every payment.</li>
+      <li>Use the buttons (<b>Not paid</b>, <b>≥ 90 days late</b> and more). <b>🔧 More filters</b> has amount, showroom, vehicle and loan date. <b>✕ Clear all</b> puts the whole screen back to the start.</li>
+      <li>Tick borrowers to print only those, then click <b>🖨 Print with details</b>. It prints both photos, all details and every payment, village by village.</li>
       <li>Wrong village? Change it under <b>Village known</b>. In New Loan, type a few letters in <b>Address</b> and select the village.</li>
       <li>Click <b>🗺 Map</b> to see the places as pins. Set each location once: search the name or click the map. The map needs internet.</li>
-      <li><b>Photo:</b> click <b>+ Add photo</b> on a borrower. It shows in lists and PDFs. Scan the <b>QR code</b> in a PDF with a phone to start directions to the village.</li>
+      <li><b>Photo:</b> every loan has two, <b>Owner</b> and <b>Guarantor</b>. Click <b>+ Add</b>, or copy a photo and click <b>Paste</b> (or click the photo box and press Ctrl + V). Both are in the PDF. Scan the <b>QR code</b> in a PDF with a phone to start directions to the village.</li>
       </ul>` },
-    hi: { h: '🛣 v1.41 में नया — Route List', body: `<ul>
+    hi: { h: '🛣 v1.42 में नया — Route List', body: `<ul>
       <li><b>Route List</b> खोलें और <b>+ Add route</b> दबाएँ. सड़क के क्रम में गाँव लिखें, हर लाइन में एक.</li>
-      <li><b>🎯 Around a place</b> — पावगड़ा के चारों ओर 50 km के सभी उधारकर्ता दिखाता है. km और जगह बदल सकते हैं.</li>
+      <li><b>🎯 Around a place</b> — पावगड़ा के चारों ओर 50 km के सभी उधारकर्ता दिखाता है. km और जगह बदल सकते हैं. <b>Custom…</b> में कोई भी km लिखें.</li>
       <li><b>🛣 Between two places:</b> <b>From</b> और <b>To</b> चुनें — बीच के सभी उधारकर्ता दिखेंगे.</li>
-      <li><b>Print list</b> या <b>Print full details</b> से प्रिंट करें.</li>
+      <li><b>🖨 Print with details</b> से प्रिंट करें. <b>✕ Clear all</b> सब कुछ शुरुआत जैसा कर देता है.</li>
       <li>गाँव का नाम अलग लिखा हो तो <b>Village needed / Village known</b> में ठीक करें.</li>
       <li>नक्शे पर देखने के लिए <b>🗺 Map</b> दबाएँ. हर गाँव की जगह एक बार सेट करें. इसके लिए इंटरनेट चाहिए.</li>
-      <li><b>फोटो:</b> उधारकर्ता पर <b>+ Add photo</b> दबाएँ. PDF में गाँव का <b>QR code</b> फोन से स्कैन करने पर रास्ता खुलता है.</li>
+      <li><b>फोटो:</b> हर लोन में दो फोटो हैं: <b>Owner</b> और <b>Guarantor</b>. <b>+ Add</b> दबाएँ, या फोटो कॉपी करके <b>Paste</b> दबाएँ. PDF में गाँव का <b>QR code</b> फोन से स्कैन करने पर रास्ता खुलता है.</li>
       </ul>` },
-    kn: { h: '🛣 v1.41 ನಲ್ಲಿ ಹೊಸದು — Route List', body: `<ul>
+    kn: { h: '🛣 v1.42 ನಲ್ಲಿ ಹೊಸದು — Route List', body: `<ul>
       <li><b>Route List</b> ತೆರೆದು <b>+ Add route</b> ಒತ್ತಿ. ರಸ್ತೆಯ ಕ್ರಮದಲ್ಲಿ ಊರುಗಳನ್ನು ಬರೆಯಿರಿ, ಒಂದು ಸಾಲಿಗೆ ಒಂದು.</li>
-      <li><b>🎯 Around a place</b> — ಪಾವಗಡದ ಸುತ್ತ 50 km ಒಳಗಿನ ಎಲ್ಲಾ ಸಾಲಗಾರರನ್ನು ತೋರಿಸುತ್ತದೆ. km ಮತ್ತು ಊರು ಬದಲಿಸಬಹುದು.</li>
+      <li><b>🎯 Around a place</b> — ಪಾವಗಡದ ಸುತ್ತ 50 km ಒಳಗಿನ ಎಲ್ಲಾ ಸಾಲಗಾರರನ್ನು ತೋರಿಸುತ್ತದೆ. km ಮತ್ತು ಊರು ಬದಲಿಸಬಹುದು. <b>Custom…</b> ನಲ್ಲಿ ಯಾವುದೇ km ಬರೆಯಿರಿ.</li>
       <li><b>🛣 Between two places:</b> <b>From</b> ಮತ್ತು <b>To</b> ಆರಿಸಿ — ನಡುವಿನ ಸಾಲಗಾರರು ಕಾಣುತ್ತಾರೆ.</li>
-      <li><b>Print list</b> ಅಥವಾ <b>Print full details</b> ಮೂಲಕ ಪ್ರಿಂಟ್ ಮಾಡಿ.</li>
+      <li><b>🖨 Print with details</b> ಮೂಲಕ ಪ್ರಿಂಟ್ ಮಾಡಿ. <b>✕ Clear all</b> ಎಲ್ಲವನ್ನೂ ಮೊದಲಿನಂತೆ ಮಾಡುತ್ತದೆ.</li>
       <li>ಊರಿನ ಹೆಸರು ಬೇರೆ ರೀತಿ ಬರೆದಿದ್ದರೆ <b>Village needed / Village known</b> ನಲ್ಲಿ ಸರಿಪಡಿಸಿ.</li>
       <li>ನಕ್ಷೆಯಲ್ಲಿ ನೋಡಲು <b>🗺 Map</b> ಒತ್ತಿ. ಪ್ರತಿ ಊರಿನ ಸ್ಥಳವನ್ನು ಒಮ್ಮೆ ಹೊಂದಿಸಿ. ಇದಕ್ಕೆ ಇಂಟರ್ನೆಟ್ ಬೇಕು.</li>
-      <li><b>ಫೋಟೋ:</b> ಸಾಲಗಾರರ ಪುಟದಲ್ಲಿ <b>+ Add photo</b> ಒತ್ತಿ. PDF ನಲ್ಲಿರುವ ಊರಿನ <b>QR code</b> ಸ್ಕ್ಯಾನ್ ಮಾಡಿದರೆ ದಾರಿ ತೆರೆಯುತ್ತದೆ.</li>
+      <li><b>ಫೋಟೋ:</b> ಪ್ರತಿ ಸಾಲಕ್ಕೆ ಎರಡು ಫೋಟೋ: <b>Owner</b> ಮತ್ತು <b>Guarantor</b>. <b>+ Add</b> ಒತ್ತಿ, ಅಥವಾ ಫೋಟೋ ಕಾಪಿ ಮಾಡಿ <b>Paste</b> ಒತ್ತಿ. PDF ನಲ್ಲಿರುವ ಊರಿನ <b>QR code</b> ಸ್ಕ್ಯಾನ್ ಮಾಡಿದರೆ ದಾರಿ ತೆರೆಯುತ್ತದೆ.</li>
       </ul>` },
-    te: { h: '🛣 v1.41 లో కొత్తది — Route List', body: `<ul>
+    te: { h: '🛣 v1.42 లో కొత్తది — Route List', body: `<ul>
       <li><b>Route List</b> తెరిచి <b>+ Add route</b> నొక్కండి. రోడ్డు క్రమంలో ఊర్లు రాయండి, ఒక్కో లైన్‌లో ఒకటి.</li>
-      <li><b>🎯 Around a place</b> — పావగడ చుట్టూ 50 km లోపు అందరు రుణగ్రహీతలను చూపిస్తుంది. km, ఊరు మార్చవచ్చు.</li>
+      <li><b>🎯 Around a place</b> — పావగడ చుట్టూ 50 km లోపు అందరు రుణగ్రహీతలను చూపిస్తుంది. km, ఊరు మార్చవచ్చు. <b>Custom…</b> లో ఏ km అయినా రాయండి.</li>
       <li><b>🛣 Between two places:</b> <b>From</b> మరియు <b>To</b> ఎంచుకోండి — మధ్యలోని రుణగ్రహీతలు కనిపిస్తారు.</li>
-      <li><b>Print list</b> లేదా <b>Print full details</b> తో ప్రింట్ చేయండి.</li>
+      <li><b>🖨 Print with details</b> తో ప్రింట్ చేయండి. <b>✕ Clear all</b> అన్నింటినీ మొదటిలా చేస్తుంది.</li>
       <li>ఊరి పేరు వేరుగా రాసి ఉంటే <b>Village needed / Village known</b> లో సరిచేయండి.</li>
       <li>మ్యాప్‌లో చూడటానికి <b>🗺 Map</b> నొక్కండి. ప్రతి ఊరి స్థానాన్ని ఒకసారి సెట్ చేయండి. దీనికి ఇంటర్నెట్ కావాలి.</li>
-      <li><b>ఫోటో:</b> రుణగ్రహీత పేజీలో <b>+ Add photo</b> నొక్కండి. PDF లోని ఊరి <b>QR code</b> స్కాన్ చేస్తే దారి తెరుచుకుంటుంది.</li>
+      <li><b>ఫోటో:</b> ప్రతి లోన్‌కు రెండు ఫోటోలు: <b>Owner</b> మరియు <b>Guarantor</b>. <b>+ Add</b> నొక్కండి, లేదా ఫోటో కాపీ చేసి <b>Paste</b> నొక్కండి. PDF లోని ఊరి <b>QR code</b> స్కాన్ చేస్తే దారి తెరుచుకుంటుంది.</li>
       </ul>` },
-    ta: { h: '🛣 v1.41 இல் புதியது — Route List', body: `<ul>
+    ta: { h: '🛣 v1.42 இல் புதியது — Route List', body: `<ul>
       <li><b>Route List</b> திறந்து <b>+ Add route</b> அழுத்தவும். சாலை வரிசையில் ஊர்களை எழுதவும், ஒரு வரிக்கு ஒன்று.</li>
-      <li><b>🎯 Around a place</b> — பாவகடாவைச் சுற்றி 50 km க்குள் உள்ள அனைவரையும் காட்டும். km, ஊர் மாற்றலாம்.</li>
+      <li><b>🎯 Around a place</b> — பாவகடாவைச் சுற்றி 50 km க்குள் உள்ள அனைவரையும் காட்டும். km, ஊர் மாற்றலாம். <b>Custom…</b> இல் எந்த km வேண்டுமானாலும் எழுதவும்.</li>
       <li><b>🛣 Between two places:</b> <b>From</b>, <b>To</b> தேர்வு செய்யவும் — இடையில் உள்ள கடன் பெற்றவர்கள் தெரிவார்கள்.</li>
-      <li><b>Print list</b> அல்லது <b>Print full details</b> மூலம் அச்சிடவும்.</li>
+      <li><b>🖨 Print with details</b> மூலம் அச்சிடவும். <b>✕ Clear all</b> எல்லாவற்றையும் முதல் நிலைக்கு மாற்றும்.</li>
       <li>ஊர் பெயர் வேறாக எழுதப்பட்டிருந்தால் <b>Village needed / Village known</b> இல் சரிசெய்யவும்.</li>
       <li>வரைபடத்தில் பார்க்க <b>🗺 Map</b> அழுத்தவும். ஒவ்வொரு ஊரின் இடத்தையும் ஒருமுறை அமைக்கவும். இதற்கு இணையம் தேவை.</li>
-      <li><b>புகைப்படம்:</b> கடன் பெற்றவர் பக்கத்தில் <b>+ Add photo</b> அழுத்தவும். PDF இல் உள்ள ஊரின் <b>QR code</b> ஸ்கேன் செய்தால் வழி திறக்கும்.</li>
+      <li><b>புகைப்படம்:</b> ஒவ்வொரு கடனுக்கும் இரண்டு புகைப்படங்கள்: <b>Owner</b>, <b>Guarantor</b>. <b>+ Add</b> அழுத்தவும், அல்லது புகைப்படத்தை நகலெடுத்து <b>Paste</b> அழுத்தவும். PDF இல் உள்ள ஊரின் <b>QR code</b> ஸ்கேன் செய்தால் வழி திறக்கும்.</li>
       </ul>` },
-    ml: { h: '🛣 v1.41 ൽ പുതിയത് — Route List', body: `<ul>
+    ml: { h: '🛣 v1.42 ൽ പുതിയത് — Route List', body: `<ul>
       <li><b>Route List</b> തുറന്ന് <b>+ Add route</b> അമർത്തുക. റോഡിന്റെ ക്രമത്തിൽ സ്ഥലങ്ങൾ എഴുതുക, ഒരു വരിയിൽ ഒന്ന്.</li>
-      <li><b>🎯 Around a place</b> — പാവഗഡയ്ക്ക് ചുറ്റും 50 km ഉള്ളിലുള്ള എല്ലാവരെയും കാണിക്കുന്നു. km, സ്ഥലം മാറ്റാം.</li>
+      <li><b>🎯 Around a place</b> — പാവഗഡയ്ക്ക് ചുറ്റും 50 km ഉള്ളിലുള്ള എല്ലാവരെയും കാണിക്കുന്നു. km, സ്ഥലം മാറ്റാം. <b>Custom…</b> ൽ ഏത് km ഉം എഴുതാം.</li>
       <li><b>🛣 Between two places:</b> <b>From</b>, <b>To</b> തിരഞ്ഞെടുക്കുക — ഇടയിലുള്ള വായ്പക്കാരെ കാണാം.</li>
-      <li><b>Print list</b> അല്ലെങ്കിൽ <b>Print full details</b> വഴി പ്രിന്റ് ചെയ്യുക.</li>
+      <li><b>🖨 Print with details</b> വഴി പ്രിന്റ് ചെയ്യുക. <b>✕ Clear all</b> എല്ലാം ആദ്യത്തെ പോലെയാക്കും.</li>
       <li>സ്ഥലപ്പേര് വ്യത്യസ്തമായി എഴുതിയിട്ടുണ്ടെങ്കിൽ <b>Village needed / Village known</b> ൽ ശരിയാക്കുക.</li>
       <li>മാപ്പിൽ കാണാൻ <b>🗺 Map</b> അമർത്തുക. ഓരോ സ്ഥലവും ഒരിക്കൽ സെറ്റ് ചെയ്യുക. ഇതിന് ഇന്റർനെറ്റ് വേണം.</li>
-      <li><b>ഫോട്ടോ:</b> വായ്പക്കാരന്റെ പേജിൽ <b>+ Add photo</b> അമർത്തുക. PDF ലെ സ്ഥലത്തിന്റെ <b>QR code</b> സ്കാൻ ചെയ്താൽ വഴി തുറക്കും.</li>
+      <li><b>ഫോട്ടോ:</b> ഓരോ വായ്പയ്ക്കും രണ്ട് ഫോട്ടോ: <b>Owner</b>, <b>Guarantor</b>. <b>+ Add</b> അമർത്തുക, അല്ലെങ്കിൽ ഫോട്ടോ കോപ്പി ചെയ്ത് <b>Paste</b> അമർത്തുക. PDF ലെ സ്ഥലത്തിന്റെ <b>QR code</b> സ്കാൻ ചെയ്താൽ വഴി തുറക്കും.</li>
       </ul>` },
-    mr: { h: '🛣 v1.41 मध्ये नवीन — Route List', body: `<ul>
+    mr: { h: '🛣 v1.42 मध्ये नवीन — Route List', body: `<ul>
       <li><b>Route List</b> उघडा आणि <b>+ Add route</b> दाबा. रस्त्याच्या क्रमाने गावे लिहा, प्रत्येक ओळीत एक.</li>
-      <li><b>🎯 Around a place</b> — पावगडाच्या सभोवती 50 km मधील सर्व कर्जदार दाखवते. km आणि ठिकाण बदलता येते.</li>
+      <li><b>🎯 Around a place</b> — पावगडाच्या सभोवती 50 km मधील सर्व कर्जदार दाखवते. km आणि ठिकाण बदलता येते. <b>Custom…</b> मध्ये कोणतेही km लिहा.</li>
       <li><b>🛣 Between two places:</b> <b>From</b> आणि <b>To</b> निवडा — मधले सर्व कर्जदार दिसतील.</li>
-      <li><b>Print list</b> किंवा <b>Print full details</b> ने प्रिंट करा.</li>
+      <li><b>🖨 Print with details</b> ने प्रिंट करा. <b>✕ Clear all</b> सर्व काही सुरुवातीसारखे करते.</li>
       <li>गावाचे नाव वेगळे लिहिले असेल तर <b>Village needed / Village known</b> मध्ये दुरुस्त करा.</li>
       <li>नकाशावर पाहण्यासाठी <b>🗺 Map</b> दाबा. प्रत्येक गावाचे ठिकाण एकदा सेट करा. यासाठी इंटरनेट लागते.</li>
-      <li><b>फोटो:</b> कर्जदाराच्या पानावर <b>+ Add photo</b> दाबा. PDF मधील गावाचा <b>QR code</b> स्कॅन केल्यास रस्ता उघडतो.</li>
+      <li><b>फोटो:</b> प्रत्येक कर्जाला दोन फोटो: <b>Owner</b> आणि <b>Guarantor</b>. <b>+ Add</b> दाबा, किंवा फोटो कॉपी करून <b>Paste</b> दाबा. PDF मधील गावाचा <b>QR code</b> स्कॅन केल्यास रस्ता उघडतो.</li>
       </ul>` },
   };
   const C = window.HELP_CONTENT || {};

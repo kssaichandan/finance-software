@@ -114,6 +114,12 @@ CREATE TABLE IF NOT EXISTS photos (
     thumb               TEXT    NOT NULL
 );
 
+-- The guarantor's photo. Lists only ever show the owner, so no small copy.
+CREATE TABLE IF NOT EXISTS guarantor_photos (
+    borrower_id         INTEGER PRIMARY KEY REFERENCES borrowers(id) ON DELETE CASCADE,
+    full                TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_payments_borrower ON payments(borrower_id);
 CREATE INDEX IF NOT EXISTS idx_penalties_borrower ON penalties(borrower_id);
 CREATE INDEX IF NOT EXISTS idx_seizings_borrower ON seizings(borrower_id);
@@ -722,6 +728,24 @@ def get_photo(borrower_id: int) -> str:
         row = conn.execute("SELECT full FROM photos WHERE borrower_id = ?",
                            (borrower_id,)).fetchone()
         return row["full"] if row else ""
+
+
+def get_guarantor_photo(borrower_id: int) -> str:
+    with connect() as conn:
+        row = conn.execute("SELECT full FROM guarantor_photos WHERE borrower_id = ?",
+                           (borrower_id,)).fetchone()
+        return row["full"] if row else ""
+
+
+def set_guarantor_photo(borrower_id: int, full: str) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO guarantor_photos (borrower_id, full) "
+                     "VALUES (?, ?)", (borrower_id, full))
+
+
+def delete_guarantor_photo(borrower_id: int) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM guarantor_photos WHERE borrower_id = ?", (borrower_id,))
 
 
 def photo_thumbs() -> dict[int, str]:

@@ -1000,14 +1000,21 @@ html[data-text-size="xlarge"] #toasts { zoom: 1.25; }
 /* Borrower photos */
 .ph { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: #e2e8f0; color: var(--text-muted); font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
 .ph-name { display: flex; align-items: center; gap: 10px; }
-.ph-box { display: flex; flex-direction: column; align-items: center; gap: 6px; flex-shrink: 0; }
+.ph-row { display: flex; gap: 14px; flex-wrap: wrap; flex-shrink: 0; }
+.ph-row .form-hint { flex: 1; min-width: 180px; align-self: center; }
+.ph-box { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 124px; padding: 8px 4px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+.ph-box:hover { background: var(--gray-light); }
+.ph-box:focus { outline: none; border: 1px dashed var(--primary); background: #eff6ff; }
+.ph-title { font-size: 12.5px; font-weight: 700; color: var(--text-muted); }
 .ph-big { width: 92px; height: 112px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
 .ph-none { display: flex; align-items: center; justify-content: center; background: var(--gray-light); color: var(--text-muted); font-size: 12px; }
-.ph-links { display: flex; gap: 10px; }
+.ph-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; }
 .ph-links button { background: none; border: none; color: var(--primary); font-size: 12.5px; font-weight: 600; padding: 2px; }
-.ph-form { align-items: flex-start; margin-bottom: 16px; }
+.ph-form { margin-bottom: 16px; }
+.app-stopped { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.93); }
 .detail-who { flex: 1; margin-left: 20px; }
 .rt-combo { width: 210px; }
+.rt-own { width: 90px; }
 .data-table .rt-combo { width: 260px; }
 .rt-opts { position: fixed; width: max-content; max-width: 420px; overflow-y: auto; background: #fff; border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-lg); z-index: 5000; }
 .rt-note { padding: 8px 14px; font-size: 12.5px; color: var(--text-muted); border-top: 1px solid var(--border); }

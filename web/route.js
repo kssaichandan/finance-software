@@ -13,7 +13,9 @@
 // to the village list by vilMatch (villages.js).
 // mode 'around' = everyone within `radius` km of the place `hub`, in every
 // direction; 'between' = from → to.
-let _rt = { mode: 'around', hub: '', radius: 50, from: '', to: '', show: 'overdue', view: 'list', km: 5 };
+// ownRadius / ownKm: "Custom…" is chosen, so the box to type the km is shown.
+const RT_START = { mode: 'around', hub: '', radius: 50, ownRadius: false, from: '', to: '', show: 'overdue', km: 5, ownKm: false };
+let _rt = { ...RT_START, view: 'list' };
 let _rtData = { routes: [], links: {}, pins: {}, places: [] };
 let _rtList = [];          // all borrower summaries
 let _rtEdit = null;        // { idx, text } while a route is being typed (idx -1 = new)
@@ -23,15 +25,18 @@ let _rtSug = {};           // choices for the Place / Showroom / Vehicle filters
 let _rtPick = new Set();   // ticked borrower ids; when empty, printing covers everyone shown
 
 const RT_SHOW = [
+  ['all',     'All running loans'],
   ['overdue', 'Not paid (overdue)'],
   ['d30',     '≥ 30 days late'],
   ['d60',     '≥ 60 days late'],
   ['d90',     '≥ 90 days late'],
+  ['pastend', 'Period over'],
   ['month',   'No payment this month'],
   ['week',    'Due in 7 days'],
-  ['pastend', 'Period over'],
-  ['all',     'All running loans'],
+  ['ontime',  'On time'],
+  ['advance', 'Paid ahead'],
 ];
+const RT_KM = { radius: [5, 10, 20, 30, 40, 50, 60, 75, 100], km: [2, 3, 5, 8, 12] };
 
 // Compare places ignoring case, punctuation and extra spaces. Vowel signs
 // (\p{M}) are kept: without them Kannada / Hindi / Telugu names fall apart.
@@ -129,6 +134,8 @@ function rtWanted(s) {
   if (_rt.show === 'overdue') return s.is_overdue;
   if (_rt.show === 'd30' || _rt.show === 'd60' || _rt.show === 'd90') return s.is_overdue && s.days_overdue >= +_rt.show.slice(1);
   if (_rt.show === 'week') { const d = daysUntilDue(s, todayISO()); return d !== null && d >= 0 && d <= 7; }
+  if (_rt.show === 'ontime') return !s.is_overdue && !s.is_advance;
+  if (_rt.show === 'advance') return s.is_advance;
   if (_rt.show === 'pastend') return periodOver(s);
   if (_rt.show === 'month') {
     // A brand-new loan with no installment due yet has nothing to pay.
@@ -172,11 +179,59 @@ async function renderRoute() {
   _rtData = saved;
   _rtList = list || [];
   vilMatch(_rtList.map(s => s.address));
-  if (!_rt.hub && rtPlaces().size) {
-    const v = vilSearch('Pavagada').find(r => r.v.town);
-    if (v) _rt.hub = vilPlace(v.v);
-  }
+  if (!_rt.hub) rtHomeHub();
   drawRoute();
+}
+
+function rtHomeHub() {
+  const v = rtPlaces().size && vilSearch('Pavagada').find(r => r.v.town);
+  if (v) _rt.hub = vilPlace(v.v);
+}
+
+// "✕ Clear all": everything chosen on this screen back to how it starts.
+function clearRoute() {
+  endRoutePin();
+  filters = defaultFilters();
+  _filtersOpen = false;
+  _rtPick.clear();
+  Object.assign(_rt, RT_START);
+  rtHomeHub();
+  drawRoute();
+}
+
+function setRouteShow(k) {
+  _rt.show = k;
+  // Nobody is on time and overdue at once: the last choice counts.
+  if (k === 'ontime' || k === 'advance') filters.overdue = 'any';
+  drawRoute();
+}
+
+// ── Distance: a ready-made number, or "Custom…" with a box to type any ──
+// what = 'radius' or 'km' (a key of _rt and RT_KM).
+const rtOwn = what => 'own' + what[0].toUpperCase() + what.slice(1);
+function rtKmHtml(what, title) {
+  const own = _rt[rtOwn(what)];
+  return `<select class="filter-select" id="rt-${what}" onchange="setRouteKm('${what}', this.value)" title="${title}">
+      ${RT_KM[what].map(k => `<option value="${k}" ${!own && k === _rt[what] ? 'selected' : ''}>${k} km</option>`).join('')}
+      <option value="own" ${own ? 'selected' : ''}>Custom…</option></select>
+    ${own ? `<input class="form-control rt-own" id="rt-own-${what}" type="number" min="0.5" max="1000" step="any" value="${_rt[what]}" aria-label="Distance in km"
+      oninput="typeRouteKm('${what}', this)" onblur="this.value=_rt.${what}; this.classList.remove('input-invalid')" /><span>km</span>` : ''}`;
+}
+
+function setRouteKm(what, v) {
+  _rt[rtOwn(what)] = v === 'own';
+  if (v !== 'own') _rt[what] = +v;
+  drawRoute();
+  if (v === 'own') document.getElementById('rt-own-' + what).select();
+}
+
+// Only the results are redrawn, so the box keeps its focus while typing.
+function typeRouteKm(what, el) {
+  const v = +el.value, ok = v >= 0.5 && v <= 1000;
+  el.classList.toggle('input-invalid', !ok);
+  if (!ok || v === _rt[what]) return;
+  _rt[what] = v;
+  drawRouteResults();
 }
 
 function drawRoute() {
@@ -195,16 +250,15 @@ function drawRoute() {
         <div class="page-subtitle">${around ? 'Every borrower around a place, in all directions, nearest first' : 'Pick two places to see every borrower between them, in road order'}</div>
       </div>
       <div class="header-actions">
-        <button class="btn btn-primary" onclick="printRouteList()" title="One table, with space to write what was collected">🖨 Print list<span class="rt-n"></span></button>
-        <button class="btn btn-outline" onclick="printRouteFull()" title="Everything about each borrower, including all payments">🖨 Print full details<span class="rt-n"></span></button>
+        <button class="btn btn-outline" onclick="clearRoute()" title="Place, distance, filters and ticks go back to the start">✕ Clear all</button>
+        <button class="btn btn-primary" onclick="printRoute()" title="Everything about each borrower: both photos, all details, all payments">🖨 Print with details<span class="rt-n"></span></button>
       </div>
     </div>
     ${places.size ? `
       <div class="chip-row">${[['around', '🎯 Around a place'], ['between', '🛣 Between two places']].map(([k, l]) => `<button class="qchip ${_rt.mode === k ? 'active' : ''}" data-mode="${k}" onclick="setRouteMode('${k}')">${l}</button>`).join('')}</div>
       ${around ? `<div class="col-custom">
         <label for="rt-radius">Within</label>
-        <select class="filter-select" id="rt-radius" onchange="_rt.radius=+this.value; drawRoute()" title="Straight-line distance, not road distance">
-          ${[5, 10, 20, 30, 40, 50, 60, 75, 100].map(k => `<option value="${k}" ${k === _rt.radius ? 'selected' : ''}>${k} km</option>`).join('')}</select>
+        ${rtKmHtml('radius', 'Straight-line distance, not road distance')}
         <label for="rt-hub">of</label>${rtComboHtml('hub', places)}
         <span class="form-hint">in all directions (straight line)</span>
       </div>` : `<div class="col-custom">
@@ -212,12 +266,11 @@ function drawRoute() {
         <label for="rt-to">To</label>${rtComboHtml('to', places)}
         <button class="btn btn-outline btn-sm" onclick="swapRoute()" ${_rt.to ? '' : 'disabled'}>⇄ Reverse</button>
         ${_rt.to ? (rtParts(_rt.from, _rt.to).length ? '<span class="form-hint">Using your saved route</span>' : `<label for="rt-km">Villages within</label>
-        <select class="filter-select" id="rt-km" onchange="_rt.km=+this.value; drawRoute()" title="Distance from the straight line between the two places">
-          ${[2, 3, 5, 8, 12].map(k => `<option value="${k}" ${k === _rt.km ? 'selected' : ''}>${k} km</option>`).join('')}</select>
+        ${rtKmHtml('km', 'Distance from the straight line between the two places')}
         <span class="form-hint">of the straight line</span>`) : ''}
       </div>`}
       <div class="chip-row">
-        ${RT_SHOW.map(([k, l]) => `<button class="qchip ${_rt.show === k ? 'active' : ''}" data-show="${k}" onclick="_rt.show='${k}'; drawRoute()">${l}</button>`).join('')}
+        ${RT_SHOW.map(([k, l]) => `<button class="qchip ${_rt.show === k ? 'active' : ''}" data-show="${k}" onclick="setRouteShow('${k}')">${l}</button>`).join('')}
         <span class="rt-view">${[['list', '☰ List'], ['map', '🗺 Map']].map(([k, l]) => `<button class="qchip ${_rt.view === k ? 'active' : ''}" onclick="setRouteView('${k}')">${l}</button>`).join('')}</span>
       </div>` : ''}
     ${places.size ? renderFilterPanel(_rtSug) : ''}
@@ -237,10 +290,9 @@ function rtPrunePicks() {
 // After a change in the Filters panel: refresh only the results, so the box
 // being typed in keeps its focus.
 function drawRouteResults() {
-  // "On time" / "Advance" can never match one of the late-only buttons.
-  if (['ontime', 'advance'].includes(filters.standing) && ['overdue', 'd30', 'd60', 'd90'].includes(_rt.show)) {
-    _rt.show = 'all';
-    document.querySelectorAll('.qchip[data-show]').forEach(el => el.classList.toggle('active', el.dataset.show === 'all'));
+  if (filters.overdue !== 'any' && (_rt.show === 'ontime' || _rt.show === 'advance')) {
+    _rt.show = 'overdue';
+    document.querySelectorAll('.qchip[data-show]').forEach(el => el.classList.toggle('active', el.dataset.show === 'overdue'));
   }
   rtPrunePicks();
   if (_rt.view === 'map') { rmRedrawSide(); drawRouteMap(); }
@@ -340,6 +392,7 @@ function rtUpdatePicks() {
     el.indeterminate = n > 0 && n < ids.length;
   });
   document.querySelectorAll('.rt-n').forEach(el => { el.textContent = _rtPick.size ? ` (${_rtPick.size} ticked)` : ''; });
+  document.querySelectorAll('.rt-untick').forEach(el => el.classList.toggle('hidden', !_rtPick.size));
 }
 
 function rtTickHtml(items, label) {
@@ -393,7 +446,8 @@ function rtResultHtml() {
       ${kpi({ label: 'Overdue to collect', value: money(rtSum(all, rtOwed)), sub: 'late installments', cls: 'k-danger' })}
       ${kpi({ label: 'Full balance', value: money(rtSum(all, s => s.remaining)), sub: 'if everyone cleared the loan', cls: 'k-violet' })}
     </div>
-    <div class="form-hint" style="margin-bottom:8px">Tick borrowers to print only those. With nothing ticked, everyone in the list is printed.</div>
+    <div class="form-hint" style="margin-bottom:8px">Tick borrowers to print only those. With nothing ticked, everyone in the list is printed.
+      <button class="btn btn-ghost btn-sm rt-untick hidden" onclick="_rtPick.clear(); rtUpdatePicks()">✕ Untick all</button></div>
     <div class="card rt-gap"><div class="table-wrap"><table class="data-table">
       <thead><tr><th class="td-check">${rtTickHtml(all, 'Tick everyone')}</th><th>#</th><th>Borrower</th><th>Phone</th><th>Vehicle</th><th class="num">EMI</th><th>Last paid</th><th class="num">Overdue</th><th class="num">Balance</th></tr></thead>
       <tbody>${groups.map(g => `
@@ -572,43 +626,6 @@ function rtTitle() {
   return `${where} · ${rtShowLabel()}${_rtPick.size ? ' · selected borrowers' : ''}`;
 }
 
-function rtOpenPrint(html) {
-  const win = window.open('', '_blank', 'width=1100,height=800');
-  if (!win) { toast('Pop-up blocked. Allow pop-ups for this app and try again.', 'error'); return; }
-  win.document.open(); win.document.write(html); win.document.close();
-}
-
-// photos = { borrower_id: full-size picture }: the small list picture would
-// print blurred. Every village gets its own heading, count and table.
-function rtPrintHtml(groups, photos) {
-  const all = groups.flatMap(g => g.items);
-  const biz = (window.BUSINESS_NAME || '').trim();
-  const two = (a, b) => [a, b].filter(Boolean).map(esc).join('<br>');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Route list ${esc(rtTitle())}</title>
-  <style>@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font:9pt 'Segoe UI','Nirmala UI',Arial,sans-serif;color:#111;margin:0}
-  h1{font-size:14pt;margin:0}.meta{margin:2px 0 8px}table{width:calc(100% - 1px);border-collapse:collapse}
-  th,td{border:1px solid #999;padding:3px 5px;text-align:left;vertical-align:top}th{background:#eee}
-  .n{text-align:right;white-space:nowrap}.w{width:28mm}tr{page-break-inside:avoid}
-  .village{margin-top:7mm}
-  .place{display:flex;align-items:center;gap:6mm;border:1px solid #333;border-bottom:none;background:#e8eefc;padding:1.5mm 3mm;margin-right:1px;page-break-inside:avoid;page-break-after:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .place h2{font-size:14pt;margin:0;flex:1}.place small{font-size:9.5pt;font-weight:400}.place .cnt{font-size:12pt;font-weight:700}.place .qr div{display:none}.qr svg{width:22mm;height:22mm;display:block}
-  thead{display:table-header-group}
-  .pic{width:25mm;height:31mm;object-fit:cover;display:block}.nopic{color:#888;font-size:7.5pt}
-  ${VILLAGE_INDEX_CSS}
-  .toolbar{margin-bottom:10px}@media print{.toolbar{display:none}}</style></head><body>
-  <div class="toolbar"><button onclick="window.print()">🖨 Print / Save as PDF</button> <button onclick="window.close()">Close</button></div>
-  <h1>${biz ? esc(biz) + ' — ' : ''}${esc(rtTitle())}</h1>
-  <div class="meta">${all.length} borrower${all.length !== 1 ? 's' : ''} in ${groups.length} village${groups.length !== 1 ? 's' : ''} · Overdue <b>${money(rtSum(all, rtOwed))}</b> · Balance <b>${money(rtSum(all, s => s.remaining))}</b> · Printed ${fmtDate(todayISO())} · Scan a village's QR code to start directions in Google Maps</div>
-  ${villageIndexHtml(groups)}
-  ${groups.map(g => `<section class="village"><div class="place"><h2>📍 ${esc(g.name)}${g.away ? ` <small>${g.away}</small>` : ''}</h2><span class="cnt">${peopleText(g.items.length)}</span><span>Overdue <b>${money(rtSum(g.items, rtOwed))}</b></span><span>Balance <b>${money(rtSum(g.items, s => s.remaining))}</b></span>${villageQrHtml(g.key)}</div>
-  <table><thead><tr><th>#</th><th>Photo</th><th>Borrower</th><th>Address</th><th>Phone</th><th>Guarantor</th><th>Vehicle</th><th class="n">EMI</th><th>Last paid</th><th class="n">Overdue</th><th class="n">Days</th><th class="n">Balance</th><th class="w">Collected / notes</th></tr></thead><tbody>
-  ${g.items.map((s, i) => `<tr><td>${i + 1}</td><td>${photos[s.borrower_id] ? `<img class="pic" src="${photos[s.borrower_id]}" alt="">` : '<div class="nopic">No photo</div>'}</td><td><b>${esc(s.name)}</b>${s.father_name ? `<br>S/o ${esc(s.father_name)}` : ''}${s.book_ref ? `<br>Book ${esc(s.book_ref)}` : ''}</td>
-    <td>${esc(s.address)}</td><td>${two(s.phone, s.phone2)}</td><td>${two(s.guarantor_name, s.guarantor_phone)}</td><td>${two(s.vehicle_no, s.vehicle_type)}</td>
-    <td class="n">${money(s.installment_amount)}</td><td class="n">${fmtDate(s.last_payment_date) || 'Never'}</td><td class="n">${s.is_overdue ? money(s.overdue_amount) : '—'}</td><td class="n">${s.is_overdue ? s.days_overdue : '—'}</td><td class="n">${money(s.remaining)}</td><td></td></tr>`).join('')}
-  </tbody></table></section>`).join('')}
-  <script>window.addEventListener('load',()=>setTimeout(()=>window.print(),300));<\/script></body></html>`;
-}
-
 const peopleText = n => `${n} ${n === 1 ? 'person' : 'people'}`;
 
 // The list of villages with their counts, at the top of every PDF.
@@ -618,33 +635,10 @@ function villageIndexHtml(groups) {
   return `<div class="vindex">${groups.map(g => `<div><span>${esc(g.name)}</span><b>${peopleText(g.items.length)}</b></div>`).join('')}</div>`;
 }
 
-async function printRouteList() {
-  const groups = rtPrintable();
-  if (!groups) return;
-  const ids = groups.flatMap(g => g.items).map(s => s.borrower_id).filter(id => _thumbs[id]);
-  const photos = {};
-  if (ids.length) {
-    loading(true);
-    let r;
-    try { r = await api('get_borrowers_full', ids); }
-    catch (_) { return; }
-    finally { loading(false); }
-    if (!r.success) { showApiError(r); return; }
-    r.data.forEach(x => { photos[x.borrower.id] = x.photo; });
-  }
-  rtOpenPrint(rtPrintHtml(groups, photos));
-}
-
-async function printRouteFull() {
+async function printRoute() {
   const groups = rtPrintable();
   if (!groups) return;
   const ids = groups.flatMap(g => g.items).map(s => s.borrower_id);
   const title = rtTitle();
-  loading(true);
-  let r;
-  try { r = await api('get_borrowers_full', ids); }
-  catch (_) { return; }
-  finally { loading(false); }
-  if (!r.success) { showApiError(r); return; }
-  rtOpenPrint(buildBorrowersPdfHtml(r.data, title, r.data.length, 'route'));
+  await printBorrowers(() => printData(ids), data => buildBorrowersPdfHtml(data, title, data.length, 'route'));
 }

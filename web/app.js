@@ -312,16 +312,29 @@ function showApiError(result, fallback = 'unknown error') {
   }
 }
 
+// One request. Reading is tried again when the connection fails; saving is not,
+// because it may have gone through.
+async function apiFetch(method, args) {
+  for (let left = method.startsWith('get_') ? 3 : 0; ; left--) {
+    try {
+      return await fetch('/api/' + method, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Session-Token': window.SESSION_TOKEN || '',
+        },
+        body: JSON.stringify(args),
+      });
+    } catch (e) {
+      if (left <= 0) throw e;
+      await new Promise(r => setTimeout(r, 400));
+    }
+  }
+}
+
 async function api(method, ...args) {
   try {
-    const res = await fetch('/api/' + method, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Session-Token': window.SESSION_TOKEN || '',
-      },
-      body: JSON.stringify(args),
-    });
+    const res = await apiFetch(method, args);
     if (!res.ok) {
       const err = await res.text();
       throw new Error(err);
@@ -331,9 +344,25 @@ async function api(method, ...args) {
     if (MUTATING_API.has(method) && out && out.success) _bCache = null;
     return out;
   } catch (e) {
-    toast(`API error: ${e.message || e}`, 'error');
+    // fetch() itself failed: the program behind this window is not answering.
+    if (e instanceof TypeError) showAppStopped();
+    else toast(`API error: ${e.message || e}`, 'error');
     throw e;
   }
+}
+
+// Full-window message when the program is gone. What is typed stays on screen
+// behind it, and it goes away by itself if the program answers again.
+async function showAppStopped() {
+  if (document.getElementById('app-stopped')) return;
+  if (await _heartbeat() || document.getElementById('app-stopped')) {
+    toast('That may not have gone through. Please check, then try again.', 'error');
+    return;
+  }
+  document.body.insertAdjacentHTML('beforeend', `<div id="app-stopped" class="app-stopped"><div class="empty-state">
+    <h3>Finance Tracker has stopped</h3>
+    <p>Everything you saved is safe. Close this window and start Finance Tracker again.</p>
+    <button class="btn btn-primary" style="margin-top:14px" onclick="_heartbeat()">⟳ Try again</button></div></div>`);
 }
 
 // ── Borrower list cache (search box, Record Payment picker) ──────
@@ -2529,18 +2558,21 @@ function renderFilterPanel(sug) {
   // A plain quick-chip preset keeps it closed (the chip already shows it).
   if (activeFilterParts().length > 0 && !activeChipKey()) _filtersOpen = true;
   const open = _filtersOpen;
+  // The Route List has its own buttons for these, so they are not shown twice.
+  const route = currentView === 'route';
+  const notRoute = route ? 'hidden' : '';
   return `
   <div class="filter-panel ${open ? 'open' : 'collapsed'}" id="filter-panel">
     <div class="filter-panel-head">
       <button class="fp-toggle" onclick="toggleFilters()" aria-expanded="${open}">
-        <span class="fp-caret">${open ? '▾' : '▸'}</span> 🔧 Filters
+        <span class="fp-caret">${open ? '▾' : '▸'}</span> 🔧 ${route ? 'More filters' : 'Filters'}
       </button>
       <span class="fp-active" id="fp-active-count"></span>
-      <button class="btn btn-sm btn-outline fp-clear" onclick="clearAllFilters()">✕ Clear all</button>
+      <button class="btn btn-sm btn-outline fp-clear ${notRoute}" onclick="clearAllFilters()">✕ Clear all</button>
     </div>
     <div class="filter-body" ${open ? '' : 'style="display:none"'}>
     <div class="filter-grid">
-      <div class="filter-field ${currentView === 'route' ? 'hidden' : ''}">
+      <div class="filter-field ${notRoute}">
         <label>Status</label>
         <select class="filter-select" onchange="setFilter('status', this.value)">
           <option value="everything" ${sel(f.status,'everything')}>Active + Closed</option>
@@ -2548,7 +2580,7 @@ function renderFilterPanel(sug) {
           <option value="closed" ${sel(f.status,'closed')}>Closed only</option>
         </select>
       </div>
-      <div class="filter-field">
+      <div class="filter-field ${notRoute}">
         <label>Standing</label>
         <select class="filter-select" onchange="setFilter('standing', this.value)">
           <option value="any" ${sel(f.standing,'any')}>Any</option>
@@ -2558,12 +2590,12 @@ function renderFilterPanel(sug) {
         </select>
       </div>
       <div class="filter-field">
-        <label>Overdue severity</label>
+        <label>${route ? 'Overdue amount' : 'Overdue severity'}</label>
         <select class="filter-select" onchange="setFilterOverdue(this.value)">
           <option value="any" ${sel(f.overdue,'any')}>Any</option>
-          <option value="d30" ${sel(f.overdue,'d30')}>≥ 30 days</option>
+          ${route ? '' : `<option value="d30" ${sel(f.overdue,'d30')}>≥ 30 days</option>
           <option value="d60" ${sel(f.overdue,'d60')}>≥ 60 days</option>
-          <option value="d90" ${sel(f.overdue,'d90')}>≥ 90 days</option>
+          <option value="d90" ${sel(f.overdue,'d90')}>≥ 90 days</option>`}
           <option value="a1k" ${sel(f.overdue,'a1k')}>over ₹1,000</option>
           <option value="a5k" ${sel(f.overdue,'a5k')}>over ₹5,000</option>
           <option value="custom" ${sel(f.overdue,'custom')}>Custom…</option>
@@ -2584,7 +2616,7 @@ function renderFilterPanel(sug) {
           <option value="today" ${sel(f.due,'today')}>Due today</option>
           <option value="tomorrow" ${sel(f.due,'tomorrow')}>Due tomorrow</option>
           <option value="d3" ${sel(f.due,'d3')}>Due in 3 days</option>
-          <option value="d7" ${sel(f.due,'d7')}>Due in 7 days</option>
+          ${route ? '' : `<option value="d7" ${sel(f.due,'d7')}>Due in 7 days</option>`}
           <option value="within" ${sel(f.due,'within')}>Due within N days…</option>
           <option value="pick" ${sel(f.due,'pick')}>Due on date…</option>
         </select>
@@ -2597,7 +2629,7 @@ function renderFilterPanel(sug) {
           style="margin-top:6px;${f.due !== 'pick' ? 'display:none' : ''}"
           onchange="setFilterPickDate(this.value)" />
       </div>
-      <div class="filter-field">
+      <div class="filter-field ${notRoute}">
         <label>Place / address</label>
         <select class="filter-select" onchange="setFilter('place', this.value)">
           ${optionList(sug.address, f.place)}
@@ -2640,7 +2672,7 @@ function renderFilterPanel(sug) {
         <div class="filter-checks">
           <label class="filter-label"><input type="checkbox" ${f.hasPenalty ? 'checked' : ''}
             onchange="toggleFilterFlag('hasPenalty', this.checked)" /> Has penalty</label>
-          <label class="filter-label"><input type="checkbox" ${f.periodOver ? 'checked' : ''}
+          <label class="filter-label ${notRoute}"><input type="checkbox" ${f.periodOver ? 'checked' : ''}
             onchange="toggleFilterFlag('periodOver', this.checked)" /> Period over</label>
           <label class="filter-label"><input type="checkbox" ${f.hasSeizing ? 'checked' : ''}
             onchange="toggleFilterFlag('hasSeizing', this.checked)" /> Has seizing</label>
@@ -2843,7 +2875,6 @@ function refreshCustomConditions() {
 
 function clearAllFilters() {
   filters = defaultFilters();
-  if (currentView === 'route') { drawRoute(); return; }
   renderBorrowers();   // rebuild the whole panel back to defaults
 }
 
@@ -2875,27 +2906,38 @@ async function exportBorrowersPDF() {
     toast('No borrowers to export.', 'error');
     return;
   }
-  loading(true);
-  let result;
-  try {
-    await loadVillages(targets.map(s => s.address));
-    result = await api('get_borrowers_full', targets.map(s => s.borrower_id));
-  } finally { loading(false); }
-  if (!result || !result.success) {
-    toast('Failed to fetch data: ' + (result && result.error || 'unknown'), 'error');
-    return;
-  }
   const label = useSel
     ? `${targets.length} selected borrower${targets.length !== 1 ? 's' : ''}`
     : currentFilterLabel();
-  const html = buildBorrowersPdfHtml(result.data, label, targets.length, 'name');
+  await printBorrowers(async () => {
+    await loadVillages(targets.map(s => s.address));
+    return printData(targets.map(s => s.borrower_id));
+  }, data => buildBorrowersPdfHtml(data, label, data.length, 'name'));
+}
+
+// Opens the print window at once: a browser only allows that right after a click,
+// and collecting the details and photos can take longer. null = blocked.
+function openPrint() {
   const win = window.open('', '_blank', 'width=1100,height=800');
-  if (!win) {
-    toast('Pop-up blocked. Allow pop-ups for this app and try again.', 'error');
-    return;
-  }
+  if (!win) { toast('Pop-up blocked. Allow pop-ups for this app and try again.', 'error'); return null; }
+  win.document.write('<title>Preparing…</title><p style="font:16px \'Segoe UI\',Arial;padding:40px;color:#555">Preparing the pages. Please wait…</p>');
+  return win;
+}
+
+// Prints { success, data } from getData() through html(data). Closing the window
+// while it is being prepared cancels it.
+async function printBorrowers(getData, html) {
+  const win = openPrint();
+  if (!win) return;
+  loading(true);
+  let r = null;
+  try { r = await getData(); }
+  catch (_) { win.close(); return; }           // the message is on screen already
+  finally { loading(false); }
+  if (win.closed) return;
+  if (!r.success || !r.data.length) { win.close(); showApiError(r, 'nothing to print'); return; }
   win.document.open();
-  win.document.write(html);
+  win.document.write(html(r.data));
   win.document.close();
 }
 
@@ -2918,8 +2960,9 @@ function buildBorrowersPdfHtml(items, filterLabel, count, byVillage) {
     });
     const groups = [...by.values()];
     if (byVillage === 'name') groups.sort((a, b) => !a.key - !b.key || a.name.localeCompare(b.name));
-    cards = villageIndexHtml(groups) + groups.map(g => `<section class="village"><div class="place"><h2>📍 ${esc(g.name)}</h2><b>${peopleText(g.items.length)}</b>
-      <span>Overdue <b>${money(rtSum(g.items, it => rtOwed(it.summary)))}</b></span></div>${g.items.map(card).join('')}</section>`).join('');
+    cards = villageIndexHtml(groups) + groups.map(g => `<section class="village"><div class="place"><h2>📍 ${esc(g.name)}${byVillage === 'route' && rtAway(g.key) ? ` <small>${rtAway(g.key)}</small>` : ''}</h2><b>${peopleText(g.items.length)}</b>
+      <span>Overdue <b>${money(rtSum(g.items, it => rtOwed(it.summary)))}</b></span>
+      <span>Balance <b>${money(rtSum(g.items, it => it.summary.remaining))}</b></span></div>${g.items.map(card).join('')}</section>`).join('');
   } else cards = items.map(card).join('');
   return `<!doctype html>
 <html><head><meta charset="utf-8">
@@ -2927,14 +2970,15 @@ function buildBorrowersPdfHtml(items, filterLabel, count, byVillage) {
 <style>
   @page { size: A4 landscape; margin: 8mm; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
+  html { margin: 0; padding: 0; }
+  body { margin: 0; padding: 0 0.6mm; width: 281mm; }    /* padding: else the right border is cut off */
   body { font: 9pt 'Segoe UI','Nirmala UI',Arial,sans-serif; color: #111; }
   .report-header {
     display: flex; justify-content: space-between; align-items: flex-end;
     border-bottom: 2px solid #333; padding-bottom: 3mm; margin-bottom: 4mm;
   }
-  .report-header h1 { margin: 0; font-size: 14pt; }
-  .report-header .meta { font-size: 9pt; color: #555; text-align: right; line-height: 1.5; }
+  .report-header h1 { margin: 0; font-size: 14pt; min-width: 0; overflow-wrap: anywhere; }
+  .report-header .meta { white-space: nowrap; margin-left: 8mm; font-size: 9pt; color: #555; text-align: right; line-height: 1.5; }
   .toolbar {
     display: flex; gap: 8px; margin-bottom: 4mm;
   }
@@ -2944,55 +2988,68 @@ function buildBorrowersPdfHtml(items, filterLabel, count, byVillage) {
   }
   @media print { .toolbar { display: none; } }
   .card {
-    border: 1px solid #888; border-radius: 4px; padding: 3mm 4mm;
-    margin-bottom: 3mm; page-break-inside: avoid;
+    border: 1px solid #777; border-radius: 4px; padding: 3mm 4mm; margin-bottom: 5mm;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }
+  /* One borrower is never cut in two, unless it is too long for a page (.long,
+     set by the script below). Then only the payments continue on the next page. */
+  .card:not(.long), .card-main, .half, table.mini tr { break-inside: avoid; }
+  .half { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; align-items: start; margin-bottom: 1.5mm; }
+  .section-title { break-after: avoid; }
+  table.mini thead { display: table-header-group; }
   .card-head {
-    display: flex; justify-content: space-between; align-items: baseline;
-    border-bottom: 1px solid #ccc; padding-bottom: 1.5mm; margin-bottom: 2mm;
+    display: flex; justify-content: space-between; align-items: center; gap: 6mm;
+    border-bottom: 1px solid #999; padding-bottom: 1.5mm; margin-bottom: 3mm;
   }
-  .card-head .name { font-size: 11pt; font-weight: 700; }
-  .card-head .name .sl { color: #666; font-weight: 500; margin-right: 2mm; }
-  .card-head .name .book { color: #666; font-weight: 500; font-size: 9pt; margin-left: 3mm; }
+  .card-head .name { font-size: 13pt; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+  .card-head .sl { color: #666; font-weight: 500; margin-right: 1mm; }
+  .card-head .book { color: #444; font-weight: 600; font-size: 9.5pt; margin-left: 4mm; }
+  .card-head .late { color: #b00020; font-size: 8.5pt; font-weight: 600; margin-left: auto; text-align: right; }
   .card-head .status {
-    font-size: 8.5pt; font-weight: 700; padding: 1px 6px; border-radius: 999px;
-    border: 1px solid #888;
+    font-size: 9pt; font-weight: 700; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid #888; white-space: nowrap;
   }
   .status.Overdue { color: #b00020; border-color: #b00020; }
   .status.Closed  { color: #6b21a8; border-color: #6b21a8; }
-  .status.Advance { color: #15803d; border-color: #15803d; }
-  .status\\ On.time { color: #15803d; }
-  .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1mm 6mm; margin-bottom: 1mm; }
-  .row.cols-2 { grid-template-columns: 1fr 1fr; }
-  .row.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
-  .kv { font-size: 8.5pt; }
-  .kv .k { color: #666; }
-  .kv .v { font-weight: 600; }
-  .kv .v.danger { color: #b00020; }
+  .status.Advance, .status.On { color: #15803d; border-color: #15803d; }
+  .top { display: flex; gap: 5mm; align-items: flex-start; }
+  .pics { display: flex; gap: 3mm; flex-shrink: 0; }
+  .pics figure { margin: 0; width: 34mm; text-align: center; }
+  .pics figcaption { font-size: 8.5pt; font-weight: 700; margin-top: 1mm; }
+  .photo { width: 34mm; height: 44mm; object-fit: cover; border: 1px solid #888; border-radius: 2px; display: block; }
+  .nopic { border-style: dashed; color: #888; font-size: 8pt; display: flex; align-items: center; justify-content: center; }
+  .facts { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3mm 6mm; }
+  .facts h3 {
+    font-size: 8pt; margin: 0 0 1mm; color: #1e3a8a; text-transform: uppercase;
+    letter-spacing: 0.04em; border-bottom: 1px solid #ccc; padding-bottom: 0.5mm;
+  }
+  .kv { display: grid; grid-template-columns: 23mm 1fr; gap: 2mm; font-size: 9pt; line-height: 1.35; padding: 0.35mm 0; }
+  .kv .k { color: #555; }
+  .kv .v { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+  .money { display: grid; grid-template-columns: repeat(6, 1fr); border: 1px solid #aaa; border-width: 1px 0 0 1px; margin-top: 3mm; }
+  .money div { border: 1px solid #aaa; border-width: 0 1px 1px 0; padding: 1mm 2mm; min-width: 0; }
+  .money span { display: block; font-size: 7.5pt; color: #555; }
+  .money b { font-size: 9.5pt; overflow-wrap: anywhere; }
+  .money .danger { color: #b00020; }
+  .note { font-size: 9pt; margin-top: 2mm; overflow-wrap: anywhere; white-space: pre-wrap; }
   .section-title {
-    font-size: 8pt; font-weight: 700; color: #555;
-    text-transform: uppercase; letter-spacing: 0.04em;
-    margin-top: 2mm; margin-bottom: 1mm;
+    font-size: 8.5pt; font-weight: 700; color: #1e3a8a;
+    text-transform: uppercase; letter-spacing: 0.04em; margin: 3.5mm 0 1mm;
   }
-  table.mini {
-    font-size: 8pt; width: 100%; border-collapse: collapse;
-  }
+  table.mini { font-size: 8.5pt; width: 100%; border-collapse: collapse; table-layout: fixed; }
   table.mini th, table.mini td {
-    padding: 0.6mm 2mm; border-bottom: 1px solid #ddd; text-align: left;
+    padding: 0.8mm 2mm; border-bottom: 1px solid #ddd; text-align: left; vertical-align: top; overflow-wrap: anywhere;
   }
   table.mini th { background: #f0f0f0; font-weight: 600; color: #444; }
-  table.mini td.amt { text-align: right; font-variant-numeric: tabular-nums; }
-  table.mini th.amt { text-align: right; }
-  .empty { font-size: 8pt; color: #888; font-style: italic; padding: 1mm 0; }
-  .top { display: flex; gap: 4mm; }
-  .top .facts { flex: 1; min-width: 0; }
+  table.mini .amt { text-align: right; font-variant-numeric: tabular-nums; }
+  .empty { font-size: 8.5pt; color: #888; font-style: italic; margin-top: 3mm; }
   ${VILLAGE_INDEX_CSS}
   .village { margin-top: 6mm; }
-  .place { display: flex; align-items: center; gap: 8mm; background: #e8eefc; border: 1px solid #333; border-radius: 4px; padding: 1.5mm 4mm; margin-bottom: 2mm; font-size: 11pt; break-inside: avoid; break-after: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .place h2 { font-size: 14pt; margin: 0; flex: 1; }
-  .top .photo { width: 35mm; height: 45mm; object-fit: cover; border: 1px solid #888; border-radius: 2px; }
-  .nopic { border-style: dashed !important; color: #888; font-size: 7.5pt; line-height: 24mm; height: 24mm !important; width: 20mm !important; text-align: center; }
-  .qr { width: 27mm; text-align: center; font-size: 7.5pt; font-weight: 600; line-height: 1.2; }
+  .place { display: flex; align-items: center; gap: 8mm; background: #e8eefc; border: 1px solid #333; border-radius: 4px; padding: 1.5mm 4mm; margin-bottom: 3mm; font-size: 11pt; break-inside: avoid; break-after: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .place h2 { font-size: 14pt; margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .place small { font-size: 9.5pt; font-weight: 400; }
+  .place span, .place > b { white-space: nowrap; }
+  .qr { width: 27mm; flex-shrink: 0; text-align: center; font-size: 7.5pt; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
   .qr svg { width: 27mm; height: 27mm; display: block; }
 </style>
 </head>
@@ -3002,7 +3059,7 @@ function buildBorrowersPdfHtml(items, filterLabel, count, byVillage) {
     <button onclick="window.close()">Close</button>
   </div>
   <div class="report-header">
-    <h1>Borrowers Report — ${esc(filterLabel)}</h1>
+    <h1>${esc([(window.BUSINESS_NAME || '').trim(), byVillage ? 'Borrowers Report' : '', filterLabel].filter(Boolean).join(' — '))}</h1>
     <div class="meta">
       <div><b>${count}</b> borrower${count===1?'':'s'}</div>
       <div>Generated: ${todayStr}</div>
@@ -3010,6 +3067,8 @@ function buildBorrowersPdfHtml(items, filterLabel, count, byVillage) {
   </div>
   ${cards}
   <script>
+    // 160 mm: what is left on a page under the report and village headings.
+    document.querySelectorAll('.card').forEach(c => { if (c.offsetHeight > 160 * 96 / 25.4) c.classList.add('long'); });
     // Give the browser one paint frame to lay everything out, then trigger print.
     window.addEventListener('load', () => setTimeout(() => window.print(), 300));
   </script>
@@ -3018,141 +3077,88 @@ function buildBorrowersPdfHtml(items, filterLabel, count, byVillage) {
 
 // Print / save a single borrower's full statement (reuses the PDF card).
 async function printBorrowerStatement(borrowerId) {
-  loading(true);
-  let result;
-  try { result = await api('get_borrowers_full', [borrowerId]); await loadVillages((result.data || []).map(x => x.borrower.address)); }
-  catch (e) { return; }
-  finally { loading(false); }
-  if (!result || !result.success || !result.data || !result.data.length) {
-    toast('Could not build the statement.', 'error');
-    return;
-  }
-  const name = (result.data[0].borrower && result.data[0].borrower.name) || 'Borrower';
-  const html = buildBorrowersPdfHtml(result.data, `Statement — ${name}`, 1);
-  const win = window.open('', '_blank', 'width=1000,height=800');
-  if (!win) { toast('Pop-up blocked. Allow pop-ups for this app and try again.', 'error'); return; }
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
+  await printBorrowers(async () => {
+    const r = await printData([borrowerId]);
+    if (r.success) await loadVillages(r.data.map(x => x.borrower.address));
+    return r;
+  }, data => buildBorrowersPdfHtml(data, `Statement — ${data[0].borrower.name || 'Borrower'}`, 1));
 }
 
+// One borrower on paper: both photos, four blocks of details, the money line,
+// then every payment, penalty and seizing entry.
 function borrowerPdfCard(it, sl) {
   const b = it.borrower, s = it.summary;
   const pays = it.payments || [], pens = it.penalties || [], seiz = it.seizings || [];
+  const join = (...x) => x.filter(Boolean).join(' / ');
+  const pic = (label, src) => `<figure>${src ? `<img class="photo" src="${src}" alt="">` : '<div class="photo nopic">No photo</div>'}<figcaption>${label}</figcaption></figure>`;
+  const block = (title, rows) => `<div><h3>${title}</h3>${rows.map(([k, v]) =>
+    `<div class="kv"><span class="k">${k}</span><span class="v">${esc(v) || '—'}</span></div>`).join('')}</div>`;
+  const cash = (label, v, cls) => `<div><span>${label}</span><b class="${cls || ''}">${v}</b></div>`;
+  // cols: [heading, width %, 'amt' for right-aligned]
+  const table = (cols, rows) => `<table class="mini"><colgroup>${cols.map(c => `<col style="width:${c[1]}%">`).join('')}</colgroup>
+        <thead><tr>${cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td class="${cols[i][2] || ''}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const title = (name, rows) => `<div class="section-title">${name} (${rows.length})</div>`;
 
-  const phoneCombined = [b.phone, b.phone2].filter(Boolean).join(' / ') || '—';
-  const guarPhoneCombined = [b.guarantor_phone, b.guarantor_phone2].filter(Boolean).join(' / ');
-  const guarLine = b.guarantor_name
-    ? `${esc(b.guarantor_name)}${guarPhoneCombined ? ` — ${esc(guarPhoneCombined)}` : ''}${b.guarantor_address ? `, ${esc(b.guarantor_address)}` : ''}`
-    : '—';
-  const lastDue = (b.loan_date && b.period_months)
-    ? fmtDate(jsAddMonths(b.loan_date, b.period_months)) : '—';
-  const statusClass = (s.status_label || '').replace(/\s/g, '.');
-
-  const payRows = pays.length > 0
-    ? pays.map(p => `
-        <tr>
-          <td>${fmtDate(p.payment_date)}</td>
-          <td>${esc(p.receipt_no) || '—'}</td>
-          <td>${esc(p.installment_label) || '—'}</td>
-          <td class="amt">${money(p.amount)}</td>
-          <td>${[p.payment_mode ? `${modeIconFor(p.payment_mode)} ${esc(p.payment_mode)}` : '', p.showroom ? `🏪 ${esc(p.showroom)}` : ''].filter(Boolean).join(' · ')}</td>
-          <td>${esc(p.notes) || ''}</td>
-        </tr>`).join('')
-    : '';
-  const penRows = pens.length > 0
-    ? pens.map(p => `
-        <tr>
-          <td>${fmtDate(p.charge_date)}</td>
-          <td>${esc(p.receipt_no) || '—'}</td>
-          <td class="amt">${money(p.amount)}</td>
-          <td>${esc(p.notes) || ''}</td>
-        </tr>`).join('')
-    : '';
-  const seizRows = seiz.length > 0
-    ? seiz.map(p => `
-        <tr>
-          <td>${fmtDate(p.seizing_date)}</td>
-          <td class="amt">${money(p.amount)}</td>
-          <td>${esc(p.reason) || ''}</td>
-        </tr>`).join('')
-    : '';
-
-  const odLine = s.is_overdue
-    ? `<span class="v danger">${money(s.overdue_amount)} (${s.days_overdue} days)</span>`
-    : `<span class="v">—</span>`;
+  // A few payments: one wide table. More: two side by side, in blocks of 24 that
+  // read down the left half, then down the right.
+  const payCols = [['Date', 14], ['Receipt', 14], ['EMI no', 13], ['Amount', 15, 'amt'], ['Mode', 22], ['Notes', 22]];
+  const payRows = pays.map(p => [fmtDate(p.payment_date), esc(p.receipt_no) || '—', esc(p.installment_label) || '—', money(p.amount),
+    [esc(p.payment_mode), esc(p.showroom)].filter(Boolean).join(' · '), esc(p.notes)]);
+  let payments = '<div class="empty">No payments recorded.</div>';
+  if (payRows.length) payments = title('Payments', payRows);
+  if (payRows.length && payRows.length <= 6) payments += table(payCols, payRows);
+  else for (let i = 0; i < payRows.length; i += 24) {
+    const part = payRows.slice(i, i + 24), n = Math.ceil(part.length / 2);
+    payments += `<div class="half">${table(payCols, part.slice(0, n))}${part.length > 1 ? table(payCols, part.slice(n)) : ''}</div>`;
+  }
+  const extras = [
+    pens.length ? title('Penalties', pens) + table([['Date', 16], ['Receipt', 20], ['Amount', 18, 'amt'], ['Notes', 46]],
+      pens.map(p => [fmtDate(p.charge_date), esc(p.receipt_no) || '—', money(p.amount), esc(p.notes)])) : '',
+    seiz.length ? title('Seizing money', seiz) + table([['Date', 16], ['Amount', 18, 'amt'], ['Reason', 66]],
+      seiz.map(p => [fmtDate(p.seizing_date), money(p.amount), esc(p.reason)])) : '',
+  ].filter(Boolean);
+  const late = lateNote(b, s);
 
   return `
   <div class="card">
-    <div class="card-head">
-      <div class="name">
-        <span class="sl">${sl}.</span>${esc(b.name) || '—'}
-        ${b.book_ref ? `<span class="book">📒 ${esc(b.book_ref)}</span>` : ''}
+    <div class="card-main">
+      <div class="card-head">
+        <div class="name"><span class="sl">${sl}.</span> ${esc(b.name) || '—'}${b.book_ref ? `<span class="book">📒 ${esc(b.book_ref)}</span>` : ''}</div>
+        ${late ? `<div class="late">⚠ ${late}</div>` : ''}
+        <div class="status ${esc(s.status_label)}">${esc(s.status_label)}</div>
       </div>
-      <div class="status ${statusClass}">${esc(s.status_label)}</div>
+      <div class="top">
+        <div class="pics">${pic('Owner', it.photo)}${pic('Guarantor', it.guarantor_photo)}</div>
+        <div class="facts">
+          ${block('Owner', [['S/o', b.father_name], ['Phone', join(b.phone, b.phone2)], ['Address', b.address]])}
+          ${block('Guarantor', [['Name', b.guarantor_name], ['Phone', join(b.guarantor_phone, b.guarantor_phone2)], ['Address', b.guarantor_address]])}
+          ${block('Vehicle', [['Type', b.vehicle_type], ['Number', b.vehicle_no], ['Engine no', b.engine_no], ['Chassis no', b.chassis_no],
+            ['Key / S.No', join(b.key_no, b.serial_no)], ['Showroom', b.showroom]])}
+          ${block('Loan', [['Principal', money(b.loan_amount)], ['Interest', `${b.interest_rate}% per year`], ['Loan date', fmtDate(b.loan_date)],
+            ['Period', `${b.period_months} months`], ['Last due', b.loan_date && b.period_months ? fmtDate(jsAddMonths(b.loan_date, b.period_months)) : ''],
+            ['Next EMI', nextInstallmentText(s)]])}
+        </div>
+        ${villageQrHtml(rtPlaceOf(b.address, rtPlaces()))}
+      </div>
+      <div class="money">
+        ${cash('Total payable', money(s.total_payable))}
+        ${cash('Monthly EMI', money(b.installment_amount))}
+        ${cash('Paid', money(s.total_paid))}
+        ${cash('EMIs paid', installmentText(s).replace(/<[^>]+>/g, ''))}
+        ${cash('Balance', money(s.remaining))}
+        ${cash('Overdue', s.is_overdue ? `${money(s.overdue_amount)} (${s.days_overdue} days)` : '—', s.is_overdue ? 'danger' : '')}
+        ${cash('Should be paid by today', money(s.expected_paid_by_today))}
+        ${cash('Months passed', `${s.months_elapsed} / ${s.period_months}`)}
+        ${cash('Last payment', fmtDate(s.last_payment_date) || '—')}
+        ${cash('Penalties', money(s.total_penalties))}
+        ${cash('Seizing money', money(s.total_seizings || 0))}
+        ${cash('To close loan today', it.settle ? money(it.settle.still) : '—')}
+      </div>
     </div>
-
-    <div class="top">${it.photo ? `<img class="photo" src="${it.photo}" alt="">` : '<div class="photo nopic">No photo</div>'}<div class="facts">
-    <div class="row cols-3">
-      <div class="kv"><span class="k">S/o:</span> <span class="v">${esc(b.father_name) || '—'}</span></div>
-      <div class="kv"><span class="k">Phone:</span> <span class="v">${esc(phoneCombined)}</span></div>
-      <div class="kv"><span class="k">Address:</span> <span class="v">${esc(b.address) || '—'}</span></div>
-    </div>
-
-    <div class="row cols-3">
-      <div class="kv"><span class="k">Vehicle:</span> <span class="v">${esc([b.vehicle_type, b.vehicle_no].filter(Boolean).join(' — ')) || '—'}</span></div>
-      <div class="kv"><span class="k">Engine / Chassis:</span> <span class="v">${esc([b.engine_no, b.chassis_no].filter(Boolean).join(' / ')) || '—'}</span></div>
-      <div class="kv"><span class="k">Key / S.No:</span> <span class="v">${esc([b.key_no, b.serial_no].filter(Boolean).join(' / ')) || '—'}</span></div>
-    </div>
-
-    <div class="row cols-4">
-      <div class="kv"><span class="k">Loan Date:</span> <span class="v">${fmtDate(b.loan_date)}</span></div>
-      <div class="kv"><span class="k">Period:</span> <span class="v">${b.period_months} months</span></div>
-      <div class="kv"><span class="k">Last Due:</span> <span class="v">${lastDue}</span></div>
-      <div class="kv"><span class="k">Interest:</span> <span class="v">${b.interest_rate}% / yr</span></div>
-    </div>
-
-    <div class="row cols-4">
-      <div class="kv"><span class="k">Principal:</span> <span class="v">${money(b.loan_amount)}</span></div>
-      <div class="kv"><span class="k">EMI:</span> <span class="v">${money(b.installment_amount)}</span></div>
-      <div class="kv"><span class="k">Total Payable:</span> <span class="v">${money(s.total_payable)}</span></div>
-      <div class="kv"><span class="k">Showroom:</span> <span class="v">${esc(b.showroom) || '—'}</span></div>
-    </div>
-
-    <div class="row cols-4">
-      <div class="kv"><span class="k">Paid:</span> <span class="v">${money(s.total_paid)} (${installmentText(s).replace(/<[^>]+>/g,'')})</span></div>
-      <div class="kv"><span class="k">Remaining:</span> <span class="v">${money(s.remaining)}</span></div>
-      <div class="kv"><span class="k">Overdue:</span> ${odLine}</div>
-      <div class="kv"><span class="k">Last Payment:</span> <span class="v">${fmtDate(s.last_payment_date) || '—'}</span></div>
-    </div>
-
-    <div class="row cols-3">
-      <div class="kv"><span class="k">Penalties Total:</span> <span class="v">${money(s.total_penalties)}</span></div>
-      <div class="kv"><span class="k">Seizing Money Total:</span> <span class="v">${money(s.total_seizings || 0)}</span></div>
-      <div class="kv"><span class="k">Guarantor:</span> <span class="v">${guarLine}</span></div>
-    </div>
-    </div>${villageQrHtml(rtPlaceOf(b.address, rtPlaces()))}</div>
-
-    ${pays.length > 0 ? `
-      <div class="section-title">Payments (${pays.length})</div>
-      <table class="mini">
-        <thead><tr><th>Date</th><th>Receipt</th><th>Inst #</th><th class="amt">Amount</th><th>Mode</th><th>Notes</th></tr></thead>
-        <tbody>${payRows}</tbody>
-      </table>` : `<div class="empty">No payments recorded.</div>`}
-
-    ${pens.length > 0 ? `
-      <div class="section-title">Penalties (${pens.length})</div>
-      <table class="mini">
-        <thead><tr><th>Date</th><th>Receipt</th><th class="amt">Amount</th><th>Notes</th></tr></thead>
-        <tbody>${penRows}</tbody>
-      </table>` : ''}
-
-    ${seiz.length > 0 ? `
-      <div class="section-title">Seizing Money (${seiz.length})</div>
-      <table class="mini">
-        <thead><tr><th>Date</th><th class="amt">Amount</th><th>Reason</th></tr></thead>
-        <tbody>${seizRows}</tbody>
-      </table>` : ''}
+    ${b.notes ? `<div class="note"><b>Notes:</b> ${esc(b.notes)}</div>` : ''}
+    ${payments}
+    ${extras.length ? `<div class="half">${extras.map(x => `<div>${x}</div>`).join('')}</div>` : ''}
   </div>`;
 }
 
@@ -3160,7 +3166,7 @@ function borrowerPdfCard(it, sl) {
 function renderAddBorrower(borrower = null) {
   const isEdit = !!borrower;
   _editId = isEdit ? borrower.id : null;
-  _formPhoto = undefined;
+  _formPhoto = {};
   const b = borrower || {};
   const view = document.getElementById('view');
 
@@ -3189,7 +3195,8 @@ function renderAddBorrower(borrower = null) {
 
       <div class="form-section">
         <div class="form-section-title">Borrower</div>
-        <div class="ph-box ph-form" id="form-photo">${formPhotoHtml(b.photo)}</div>
+        <div class="ph-row ph-form">${photoBoxHtml('owner', b.photo)}${photoBoxHtml('guarantor', b.guarantor_photo)}
+          <span class="form-hint">To paste: copy a photo, click <b>Paste</b> under Owner or Guarantor. Or click the photo box and press Ctrl + V.</span></div>
         <div class="form-grid">
           <div class="form-group">
             <label>Name <span class="req">*</span></label>
@@ -3443,7 +3450,7 @@ async function submitBorrower(e, existingId) {
 
   if (result.success) {
     _formDirty = false;
-    if (_formPhoto !== undefined) await savePhoto(existingId || result.id, _formPhoto);
+    for (const [who, p] of Object.entries(_formPhoto)) await savePhoto(existingId || result.id, who, p);
     toast(existingId ? 'Borrower updated.' : 'Loan created successfully!', 'success');
     navigate('borrowers');
   } else {
@@ -3467,6 +3474,25 @@ async function findVehicleDuplicates(data, existingId) {
     if (other) lines.push(`${lbl} ${data[k]} is already saved for ${other.name}${other.book_ref ? ' (book ' + other.book_ref + ')' : ''} — ${other.status_label}.`);
   }
   return lines.length ? '⚠ ' + lines.join('\n⚠ ') : '';
+}
+
+// "PENALTY DUE — …" / "PAID LATE — …", or '' when neither applies:
+//   1. Loan still running, past its period, money still owed -> PENALTY DUE
+//   2. Loan cleared, but the final payment came after the due date -> PAID LATE
+//      (this one stays forever as a permanent record).
+function lateNote(b, s) {
+  if (!b.loan_date || !b.period_months) return '';
+  const lastDue = jsAddMonths(b.loan_date, b.period_months), today = todayISO();
+  const plural = n => `${n} month${n > 1 ? 's' : ''}`;
+  if (!s.closed && s.remaining > 0.01 && today > lastDue) {
+    const n = jsMonthsElapsed(lastDue, today);
+    return `PENALTY DUE — ${n >= 1 ? plural(n) + ' ' : ''}past loan period · loan was due ${fmtDate(lastDue)}`;
+  }
+  if (s.last_payment_date && s.last_payment_date > lastDue) {
+    const n = jsMonthsElapsed(lastDue, s.last_payment_date);
+    return `PAID LATE — cleared ${n >= 1 ? plural(n) + ' ' : ''}after loan period · loan was due ${fmtDate(lastDue)}`;
+  }
+  return '';
 }
 
 // ── Borrower Detail modal ────────────────────────────────────────
@@ -3530,34 +3556,12 @@ async function showDetail(borrowerId) {
     ? `<button class="btn btn-sm btn-outline" onclick="reopenLoan(${b.id})">🔓 Re-open Loan</button>`
     : `<button class="btn btn-sm btn-success" onclick="confirmCloseLoan(${b.id})">✔ Mark Closed</button>`;
 
-  // Penalty alert near the name. Two cases:
-  //   1. Loan still running, past its period, money still owed -> PENALTY DUE
-  //   2. Loan cleared, but the final payment came after the due date -> PAID LATE
-  //      (this one stays forever as a permanent record).
-  let penaltyAlert = '';
-  if (b.loan_date && b.period_months) {
-    const lastDue = jsAddMonths(b.loan_date, b.period_months);
-    const todayStr = todayISO();
-    if (!s.closed && s.remaining > 0.01 && todayStr > lastDue) {
-      const monthsOver = jsMonthsElapsed(lastDue, todayStr);
-      const detail = monthsOver >= 1
-        ? `${monthsOver} month${monthsOver > 1 ? 's' : ''} past loan period`
-        : 'past loan period';
-      penaltyAlert = `<div class="penalty-alert">⚠ PENALTY DUE — ${detail}
-        &nbsp;·&nbsp; loan was due ${fmtDate(lastDue)}</div>`;
-    } else if (s.last_payment_date && s.last_payment_date > lastDue) {
-      const monthsLate = jsMonthsElapsed(lastDue, s.last_payment_date);
-      const detail = monthsLate >= 1
-        ? `cleared ${monthsLate} month${monthsLate > 1 ? 's' : ''} after loan period`
-        : 'cleared after loan period';
-      penaltyAlert = `<div class="penalty-alert">⚠ PAID LATE — ${detail}
-        &nbsp;·&nbsp; loan was due ${fmtDate(lastDue)}</div>`;
-    }
-  }
+  const late = lateNote(b, s);
+  const penaltyAlert = late ? `<div class="penalty-alert">⚠ ${late}</div>` : '';
 
   document.getElementById('modal-inner').innerHTML = `
     <div class="detail-header">
-      ${detailPhotoHtml(b.id, data.photo)}
+      <div class="ph-row">${photoBoxHtml('owner', data.photo, b.id)}${photoBoxHtml('guarantor', data.guarantor_photo, b.id)}</div>
       <div class="detail-who">
         <div class="detail-name">${esc(b.name)}</div>
         ${penaltyAlert}
@@ -3592,6 +3596,7 @@ async function showDetail(borrowerId) {
           ${infoRow('Principal', money(b.loan_amount))}
           ${infoRow('Interest', `${b.interest_rate}% per year`)}
           ${infoRow('Installment', money(b.installment_amount))}
+          ${infoRow('Notes', b.notes)}
         </div>
       </div>
 
@@ -4293,7 +4298,7 @@ async function loadEditForm(borrowerId) {
   try { data = await api('get_borrower_detail', borrowerId); }
   finally { loading(false); }
   if (!data) return;
-  if (currentView === 'add') renderAddBorrower({ ...data.borrower, photo: data.photo });
+  if (currentView === 'add') renderAddBorrower({ ...data.borrower, photo: data.photo, guarantor_photo: data.guarantor_photo });
 }
 
 // ── CSV Export ───────────────────────────────────────────────────
@@ -5031,19 +5036,32 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// Heartbeat: tells the local server "the window is still open".
-// If these stop arriving for ~20s, the server shuts itself down,
-// so closing the window actually closes the app (no ghost processes).
-function _heartbeat() {
-  fetch('/heartbeat', {
-    method: 'POST',
-    keepalive: true,
-    headers: { 'X-Session-Token': window.SESSION_TOKEN || '' },
-  }).catch(() => {});
+// Tells the local server that this window is open, so that closing it closes the
+// program too. One request is held open for as long as the window exists: unlike
+// a timer, Edge does not slow it down in a minimized window.
+async function _holdOpen() {
+  for (;;) {
+    try {
+      const res = await fetch('/alive', { method: 'POST', headers: { 'X-Session-Token': window.SESSION_TOKEN || '' } });
+      const body = res.body.getReader();
+      while (!(await body.read()).done);
+    } catch (_) {}
+    await new Promise(r => setTimeout(r, 2000));
+  }
 }
-_heartbeat();
+_holdOpen();
+
+// True when the program answers.
+async function _heartbeat() {
+  try {
+    const res = await fetch('/heartbeat', { method: 'POST', headers: { 'X-Session-Token': window.SESSION_TOKEN || '' } });
+    if (!res.ok) return false;
+  } catch (_) { return false; }
+  const box = document.getElementById('app-stopped');
+  if (box) box.remove();
+  return true;
+}
 setInterval(_heartbeat, 5000);
-// Ping immediately when the window is shown again (returning from minimized /
-// another app), so a throttled background tab doesn't get killed on resume.
-document.addEventListener('visibilitychange', () => { if (!document.hidden) _heartbeat(); });
-window.addEventListener('pageshow', _heartbeat);
+window.addEventListener('pagehide', () => {
+  fetch('/bye', { method: 'POST', keepalive: true, headers: { 'X-Session-Token': window.SESSION_TOKEN || '' } }).catch(() => {});
+});

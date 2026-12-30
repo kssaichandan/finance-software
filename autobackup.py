@@ -27,6 +27,7 @@ RETRY_SECS = 45.0            # if a backup can't reach the folder, retry this of
 _dirty = threading.Event()
 _lock = threading.Lock()
 _last_change = 0.0
+_working = False             # a backup is being written right now
 _last_status = {"ok": None, "when": "", "path": "", "error": ""}
 
 
@@ -170,8 +171,16 @@ def backup_to(folder: str) -> dict:
     return st
 
 
+def finish(timeout: float = 40.0) -> None:
+    """Before the app exits: wait for a backup that is due or being written."""
+    end = time.monotonic() + timeout
+    while (_dirty.is_set() or _working) and time.monotonic() < end:
+        time.sleep(0.2)
+
+
 def run_worker() -> None:
     """Background loop: when dirty and quiet for DEBOUNCE_SECS, back up."""
+    global _working
     while True:
         try:
             _dirty.wait()                       # sleep until something changes
@@ -181,11 +190,13 @@ def run_worker() -> None:
                 if quiet >= DEBOUNCE_SECS:
                     break
                 time.sleep(1.0)
+            _working = True
             _dirty.clear()
             enabled, folder = settings()
             if enabled and folder:
                 st = do_backup(folder)
                 _record(st)
+                _working = False
                 if not st.get("ok"):
                     # The folder wasn't reachable — e.g. Google Drive's drive
                     # isn't mounted yet just after boot. Wait a bit and re-arm so
@@ -197,3 +208,5 @@ def run_worker() -> None:
         except Exception as e:               # never let the worker die
             _record({"ok": False, "error": str(e)})
             time.sleep(5.0)
+        finally:
+            _working = False

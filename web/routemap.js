@@ -22,11 +22,15 @@ function rmStops() {
 }
 
 function rtMapHtml() {
-  const around = _rt.mode === 'around' && _rt.hub;
-  const saved = !(_rt.from && _rt.to) || rtParts(_rt.from, _rt.to).length;
   return `<div class="card rt-gap rm-wrap"><div class="rm-side" id="rm-side">${rmSideHtml()}</div>
     <div class="rm-map" id="rm-map"></div></div>
-    <div class="form-hint rt-gap">${around ? `The blue circle is ${_rt.radius} km from ${esc(rtPlaces().get(_rt.hub))} in every direction.` : (saved ? 'The blue line joins the places of a saved route in order.' : 'The blue line is straight from place to place.') + ' It is not the exact road.'}</div>`;
+    <div class="form-hint rt-gap" id="rm-hint">${rmHintHtml()}</div>`;
+}
+
+function rmHintHtml() {
+  if (_rt.mode === 'around' && _rt.hub) return `The blue circle is ${_rt.radius} km from ${esc(rtPlaces().get(_rt.hub))} in every direction.`;
+  const saved = !(_rt.from && _rt.to) || rtParts(_rt.from, _rt.to).length;
+  return (saved ? 'The blue line joins the places of a saved route in order.' : 'The blue line is straight from place to place.') + ' It is not the exact road.';
 }
 
 function rmSideHtml() {
@@ -184,6 +188,8 @@ function endRoutePin() {
 function rmRedrawSide() {
   const el = document.getElementById('rm-side');
   if (el) el.innerHTML = rmSideHtml();
+  const hint = document.getElementById('rm-hint');
+  if (hint) hint.innerHTML = rmHintHtml();
 }
 
 function setRouteDraft(lngLat) {
