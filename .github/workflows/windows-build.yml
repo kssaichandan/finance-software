@@ -1,10 +1,9 @@
-# Builds the Windows app and tries the finished .exe. For a version tag (v1.43.1)
-# the tested zip is put in a DRAFT release; a person checks and publishes it.
+# Builds the Windows app and tries the finished .exe. It publishes
+# nothing: download the zip from the run's page (Artifacts) and add it to a release.
 name: Windows build
 on:
   push:
     branches: ['claude/**']
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,24 +27,14 @@ jobs:
         run: |
           Expand-Archive FinanceTracker.zip -DestinationPath try
           python tests/smoke_exe.py try/FinanceTracker
+      - name: Name the download after the newest version in the README
+        id: version
+        run: |
+          $v = (Select-String -Path README.md -Pattern '^- \*\*(v\d+(\.\d+)+)')[0].Matches[0].Groups[1].Value
+          "name=FinanceTracker-$v" >> $env:GITHUB_OUTPUT
+          "FinanceTracker-$v"; Get-ChildItem dist -Recurse -File -Name
       - uses: actions/upload-artifact@v4
         with:
-          name: FinanceTracker
-          path: FinanceTracker.zip
+          name: ${{ steps.version.outputs.name }}
+          path: dist
           if-no-files-found: error
-  draft-release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: FinanceTracker
-      - run: |
-          mv FinanceTracker.zip "FinanceTracker-$TAG.zip"
-          gh release create "$TAG" "FinanceTracker-$TAG.zip" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes ""
