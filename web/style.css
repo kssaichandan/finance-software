@@ -772,6 +772,7 @@ html[data-text-size="xlarge"] #toasts { zoom: 1.25; }
 /* Backup reminder */
 .banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; border-radius: var(--radius);
   margin-bottom: 16px; font-size: 13.5px; border: 1px solid; }
+#backup-alert .banner { margin: 20px 32px 0; max-width: 1236px; }
 .banner-warn { background: var(--warning-light); border-color: #fde68a; color: #92400e; }
 .banner-danger { background: var(--danger-light); border-color: var(--danger-border); color: #991b1b; }
 

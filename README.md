@@ -37,6 +37,7 @@ A fresh empty `finance.db` is created on first run, in the same folder as the `.
 
 ## Features
 
+- **v1.43.1:** a red message on every screen while Google Drive / OneDrive is not connected, and a backup missed that way is made the next time the app can reach the folder. Fixed: editing a 0% interest loan changed it to 24%; loans closed early were still counted as money owed in *Collections by Showroom* and the PDF village headings. The loan maths has automatic tests (`python -m unittest discover tests`)
 - **v1.43 All villages:** Route List can show every village and all its borrowers with no km limit, nearest first or A to Z, in the list, map and PDF. Automatic backup keeps the last 25 daily copies (was 60)
 - **v1.42:** two photos for each loan, *Owner* and *Guarantor*, with Copy / Paste buttons and Ctrl + V; both are in every PDF, in a new layout with all details in a fixed order. Route List: **Clear all**, a **Custom…** distance, one set of buttons instead of doubled filters, and one **Print with details** button. The app no longer stops by itself while its window is minimized or in the background
 - **v1.41 Around a place:** Route List opens with every borrower within 50 km of Pavagada in all directions, nearest first, with distance and direction. The distance (5 to 100 km, straight line) and the place can be changed. Addresses the app is unsure about are listed under *Check the village*

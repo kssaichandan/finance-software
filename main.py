@@ -374,6 +374,7 @@ def main():
         _log_exception()   # a damaged villages.json must never stop the app
 
     # Background auto-backup worker (no-op unless the user enables it in Settings).
+    autobackup.resume()      # a backup that could not be written last time
     threading.Thread(target=autobackup.run_worker, daemon=True).start()
 
     port = _free_port()

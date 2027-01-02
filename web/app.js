@@ -954,7 +954,7 @@ async function renderSettings() {
       <h3 style="margin-top:0">💾 Backup</h3>
       <p style="color:var(--text-muted);margin:0 0 14px">Save a complete copy of all your data to your <b>Downloads</b> folder, then copy it to a USB drive or Google Drive / OneDrive. Do this regularly.</p>
       <button type="button" class="btn btn-primary" onclick="doBackup()">💾 Back up now</button>
-      <span class="ab-status ${s.last_backup_at ? 'ok' : 'err'}" style="margin-left:10px;display:inline-block">${s.last_backup_at ? '✓ Last backup: ' + esc(s.last_backup_at) : '⚠ No backup taken yet'}</span>
+      <span class="ab-status ${s.last_backup_at ? 'ok' : 'err'}" style="margin-left:10px;display:inline-block">${s.last_backup_at ? '✓ Last backup: ' + esc(fmtDate(s.last_backup_at) + s.last_backup_at.slice(10)) : '⚠ No backup taken yet'}</span>
       <p style="color:var(--text-muted);font-size:12.5px;margin:12px 0 0">To restore on another PC: close the app, copy your backup file into the app's folder and rename it to <code>finance.db</code>, then start the app.</p>
     </div>`;
 
@@ -962,7 +962,7 @@ async function renderSettings() {
 
   const statusLine = (abStatus && abStatus.when)
     ? (abStatus.ok
-        ? `<div class="ab-status ok">✓ Last auto-backup: ${esc(abStatus.when)}</div>`
+        ? `<div class="ab-status ok">✓ Last auto-backup: ${esc(fmtDate(abStatus.when) + abStatus.when.slice(10))}</div>`
         : `<div class="ab-status err">⚠ Last auto-backup failed: ${esc(abStatus.error || 'unknown')}</div>`)
     : '';
 
@@ -1191,6 +1191,7 @@ async function saveAutobackup() {
     } else {
       toast('Auto-backup turned off.', 'success');
     }
+    checkBackupHealth();
     renderSettings();
   };
 
@@ -1220,6 +1221,7 @@ async function runAutobackupNow() {
   try { r = await api('backup_to_folder', folder); } finally { loading(false); }
   if (r && r.success) toast('Backup saved → ' + r.path, 'success');
   else toast('Backup failed: ' + (r && r.error || 'unknown'), 'error');
+  checkBackupHealth();
 }
 
 // Load persisted settings once at startup (text size + business name).
@@ -1362,14 +1364,10 @@ function renderDashTab() {
 }
 
 // Nudge to back up when it has never been done / not for a week and the
-// automatic cloud backup is off (or its last attempt failed).
+// automatic cloud backup is off. Problems with the automatic backup are shown
+// above every screen instead (checkBackupHealth).
 function backupBanner(b) {
   if (!b) return '';
-  const st = b.auto_status || {};
-  if (b.auto_enabled && st.ok === false) {
-    return `<div class="banner banner-danger"><span>⚠ The last automatic backup failed (${esc(st.error || 'unknown')}).</span>
-      <button class="btn btn-sm btn-outline" onclick="navigate('settings')">Check backup settings →</button></div>`;
-  }
   if (b.auto_enabled) return '';
   const last = b.last_manual ? b.last_manual.slice(0, 10) : '';
   const age = last ? daysBetween(last, todayISO()) : null;
@@ -1379,6 +1377,32 @@ function backupBanner(b) {
     <button class="btn btn-sm btn-primary" onclick="doBackup()">Back up now</button>
     <button class="btn btn-sm btn-ghost" onclick="navigate('settings')">Turn on automatic backup</button></div>`;
 }
+
+// Warning above every screen while the automatic backup cannot reach its folder
+// (usually: Google Drive is closed or signed out). It goes away by itself.
+// Quiet on purpose: a failed check must never disturb the screen in use.
+async function checkBackupHealth() {
+  const box = document.getElementById('backup-alert');
+  if (!box) return;
+  let h;
+  try {
+    const res = await apiFetch('backup_health', []);
+    if (!res.ok) return;
+    h = await res.json();
+  } catch (_) { return; }
+  let msg = '';
+  if (h.enabled && !h.reachable) {
+    msg = h.cloud
+      ? `<b>${esc(h.cloud)} is not connected, so new changes are not being backed up.</b> Open ${esc(h.cloud)} on this computer and sign in. This message goes away by itself.`
+      : `<b>The backup folder cannot be found, so new changes are not being backed up.</b> ${esc(h.folder)}`;
+  } else if (h.enabled && h.ok === false) {
+    msg = `<b>The last automatic backup failed.</b> ${esc(h.error || '')}`;
+  }
+  const html = msg ? `<div class="banner banner-danger"><span>⚠ ${msg}</span>
+    <button class="btn btn-sm btn-outline" onclick="navigate('settings')">Backup settings →</button></div>` : '';
+  if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+}
+setInterval(checkBackupHealth, 20000);
 
 // ── Drill-down: open the Borrowers list with a filter already applied ──
 function drill(opts) {
@@ -1716,7 +1740,7 @@ function dashBusiness(d) {
     ['overdue', 'danger', 'Overdue', 'Behind on payments', "drill({standing:'overdue'})"],
     ['on_time', 'success', 'On time', 'Paying on schedule', "drill({standing:'ontime'})"],
     ['advance', 'primary', 'Advance', 'Paid ahead', "drill({standing:'advance'})"],
-    ['closed', 'gray', 'Closed', 'Fully cleared', "drill({status:'closed'})"],
+    ['closed', 'gray', 'Closed', 'Nothing left to collect', "drill({status:'closed'})"],
   ];
   const tot = cnt.total || 1;
   const health = `
@@ -2962,7 +2986,7 @@ function buildBorrowersPdfHtml(items, filterLabel, count, byVillage) {
     if (byVillage === 'name') groups.sort((a, b) => !a.key - !b.key || a.name.localeCompare(b.name));
     cards = villageIndexHtml(groups) + groups.map(g => `<section class="village"><div class="place"><h2>📍 ${esc(g.name)}${byVillage === 'route' && rtAway(g.key) ? ` <small>${rtAway(g.key)}</small>` : ''}</h2><b>${peopleText(g.items.length)}</b>
       <span>Overdue <b>${money(rtSum(g.items, it => rtOwed(it.summary)))}</b></span>
-      <span>Balance <b>${money(rtSum(g.items, it => it.summary.remaining))}</b></span></div>${g.items.map(card).join('')}</section>`).join('');
+      <span>Balance <b>${money(rtSum(g.items, it => rtBalance(it.summary)))}</b></span></div>${g.items.map(card).join('')}</section>`).join('');
   } else cards = items.map(card).join('');
   return `<!doctype html>
 <html><head><meta charset="utf-8">
@@ -3248,7 +3272,7 @@ function renderAddBorrower(borrower = null) {
           <div class="form-group">
             <label>Interest Rate (% per year) <span class="req">*</span></label>
             <input class="form-control" name="interest_rate" type="number" min="0" max="100" step="0.1" required
-              value="${b.interest_rate || 24}" placeholder="e.g. 24"
+              value="${b.interest_rate ?? 24}" placeholder="e.g. 24"
               oninput="recalcInstallment()" />
             <span class="form-hint">Annual rate, prorated by loan months.</span>
           </div>
@@ -4404,7 +4428,7 @@ async function renderPortfolio() {
     ['overdue', 'danger',  'Behind on payments'],
     ['on_time', 'success', 'Paying on schedule'],
     ['advance', 'primary', 'Paid ahead'],
-    ['closed',  'gray',    'Fully cleared'],
+    ['closed',  'gray',    'Nothing left to collect'],
   ];
   const sbTotal = sbDefs.reduce((t, [k]) => t + ((sb[k] || {}).count || 0), 0) || 1;
   const healthCards = sbDefs.map(([k, cls, sub]) => {
@@ -4437,7 +4461,7 @@ async function renderPortfolio() {
   const upRows = (up.list || []).map(u => `
     <div class="up-row clickable" onclick="showDetail(${u.borrower_id})">
       <span class="up-name">${esc(u.name)}</span>
-      <span class="up-when">${u.days_until === 0 ? 'today' : u.days_until === 1 ? 'tomorrow' : 'in ' + u.days_until + ' days'} · ${esc(u.due_date)}</span>
+      <span class="up-when">${u.days_until === 0 ? 'today' : u.days_until === 1 ? 'tomorrow' : 'in ' + u.days_until + ' days'} · ${fmtDate(u.due_date)}</span>
       <span class="up-amt">${money(u.amount)}</span>
     </div>`).join('') || '<div class="fc-empty" style="padding:14px 20px">No installments due in the near future.</div>';
 
@@ -4927,7 +4951,7 @@ function printCollections() {
   <div class="tot"><div>Installments: <b>${money(tot(pays))}</b> (${pays.length})</div><div>Penalties: <b>${money(tot(pens))}</b></div>
   <div>Seizing spent: <b>${money(tot(seiz))}</b></div><div>Net cash in: <b>${money(tot(pays) + tot(pens) - tot(seiz))}</b></div></div>
   <table><thead><tr><th>#</th><th>Date</th><th>Receipt</th><th>Borrower</th><th>Book</th><th>Type</th><th>Mode</th><th class="n">Amount</th></tr></thead><tbody>
-  ${rows.map((x, i) => `<tr><td>${i + 1}</td><td>${fmtDate(x.date)}</td><td>${esc(x.receipt_no || '')}</td><td>${esc(x.name)}</td><td>${esc(x.book_ref)}</td><td>${kindName[x.kind]}</td><td>${esc(x.mode || '')}</td><td class="n">${x.kind === 'seizing' ? '−' : ''}${money(x.amount)}</td></tr>`).join('')}
+  ${rows.map((x, i) => `<tr><td>${i + 1}</td><td style="white-space:nowrap">${fmtDate(x.date)}</td><td>${esc(x.receipt_no || '')}</td><td>${esc(x.name)}</td><td>${esc(x.book_ref)}</td><td>${kindName[x.kind]}</td><td>${esc(x.mode || '')}</td><td class="n">${x.kind === 'seizing' ? '−' : ''}${money(x.amount)}</td></tr>`).join('')}
   </tbody></table><script>window.addEventListener('load',()=>setTimeout(()=>window.print(),300));<\/script></body></html>`;
   const win = window.open('', '_blank', 'width=1000,height=800');
   if (!win) { toast('Pop-up blocked. Allow pop-ups for this app and try again.', 'error'); return; }
@@ -5007,6 +5031,7 @@ window.addEventListener('DOMContentLoaded', () => {
   refreshHasPassword();   // load password state so delete prompts know whether to ask
   loadAppSettings();      // text size + business name
   navigate('dashboard');
+  checkBackupHealth();
 });
 
 // Enter / Space on a clickable card (role=button) works like a click.

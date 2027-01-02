@@ -151,24 +151,74 @@ def _record(st: dict) -> None:
     }
 
 
+def _pending(on: bool) -> None:
+    """Remember in the data file that a backup is still owed, so that closing the
+    app while the folder is unreachable does not lose it (see resume)."""
+    try:
+        if (db.get_setting("autobackup_pending", "0") == "1") != on:
+            db.set_setting("autobackup_pending", "1" if on else "0")
+    except Exception:
+        pass
+
+
+def _backup_configured(folder: str) -> dict:
+    """Back up to the saved folder and keep the status shown in the app."""
+    _pending(False)          # first, so the copy itself is not marked as owed
+    st = do_backup(folder)
+    _record(st)
+    if not st.get("ok"):
+        _pending(True)
+    return st
+
+
+def resume() -> None:
+    """At start: do the backup that could not be written before the app closed."""
+    try:
+        if settings()[0] and db.get_setting("autobackup_pending", "0") == "1":
+            mark_dirty()
+    except Exception:
+        pass
+
+
+def health() -> dict:
+    """Can the automatic backup reach its folder right now? G: only exists while
+    Google Drive is running and signed in, so nothing is written here."""
+    enabled, folder = settings()
+    folder = folder.strip()
+    if not enabled or not folder:
+        return {"enabled": False}
+    low = folder.lower()
+    cloud = ("OneDrive" if "onedrive" in low else
+             "Google Drive" if "my drive" in low or "google drive" in low else "")
+    parent = os.path.dirname(folder.rstrip("\\/"))
+    st = status()
+    return {
+        "enabled": True, "folder": folder, "cloud": cloud,
+        # The folder itself is made again by the next backup if it was deleted.
+        "reachable": os.path.isdir(folder) or os.path.isdir(parent),
+        "ok": st["ok"], "error": st["error"],
+    }
+
+
 def backup_now() -> dict:
     """Force a backup right now to the configured folder (used by the UI button
     and right after the user enables/saves the setting)."""
     enabled, folder = settings()
     if not folder:
         return {"ok": False, "error": "No backup folder set."}
-    st = do_backup(folder)
-    _record(st)
-    return st
+    return _backup_configured(folder)
 
 
 def backup_to(folder: str) -> dict:
     """Back up to an arbitrary folder WITHOUT changing saved settings. Used by
     the manual 'Back up now' button so it can't quietly change the configured
     (password-protected) folder."""
-    st = do_backup(folder or "")
-    _record(st)
-    return st
+    folder = folder or ""
+    same = lambda p: os.path.normcase(os.path.normpath(p.strip()))
+    saved = settings()[1]
+    if folder and saved and same(folder) == same(saved):
+        return _backup_configured(folder)
+    return do_backup(folder)     # another folder says nothing about the saved one
 
 
 def finish(timeout: float = 40.0) -> None:
@@ -194,8 +244,7 @@ def run_worker() -> None:
             _dirty.clear()
             enabled, folder = settings()
             if enabled and folder:
-                st = do_backup(folder)
-                _record(st)
+                st = _backup_configured(folder)
                 _working = False
                 if not st.get("ok"):
                     # The folder wasn't reachable — e.g. Google Drive's drive

@@ -1181,6 +1181,10 @@ class API:
     def autobackup_status(self) -> dict:
         return autobackup.status()
 
+    def backup_health(self) -> dict:
+        """Asked by every screen: can the automatic backup reach its folder?"""
+        return autobackup.health()
+
     # ---- Backup (safe hot copy of the whole database) --------------------
 
     def backup_db(self) -> dict:
@@ -1318,7 +1322,8 @@ class API:
             a["loans"] += 1
             a["principal"] += s.loan_amount
             a["collected"] += s.total_paid
-            a["outstanding"] += s.remaining
+            if not s.closed:               # a loan closed early owes nothing more
+                a["outstanding"] += s.remaining
         by_showroom = sorted(sh_acc.values(), key=lambda x: -x["collected"])
 
         total_interest_expected = max(0.0, total_payable - total_principal)

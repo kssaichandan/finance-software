@@ -177,7 +177,9 @@ function rtGroups() {
   return rtStops(rtChosen() || []).filter(g => g.items.length);
 }
 
-const rtOwed = s => Math.max(0, s.overdue_amount);
+// A loan closed early keeps its unpaid figures but owes nothing more.
+const rtOwed = s => s.closed ? 0 : Math.max(0, s.overdue_amount);
+const rtBalance = s => s.closed ? 0 : s.remaining;
 const rtSum = (items, fn) => items.reduce((t, s) => t + fn(s), 0);
 
 // ── Screen ───────────────────────────────────────────────────────
@@ -462,14 +464,14 @@ function rtResultHtml() {
     <div class="kpi-grid">
       ${kpi({ label: 'Borrowers', value: String(all.length), sub: `in ${groups.length} place${groups.length !== 1 ? 's' : ''}`, cls: 'k-primary' })}
       ${kpi({ label: 'Overdue to collect', value: money(rtSum(all, rtOwed)), sub: 'late installments', cls: 'k-danger' })}
-      ${kpi({ label: 'Full balance', value: money(rtSum(all, s => s.remaining)), sub: 'if everyone cleared the loan', cls: 'k-violet' })}
+      ${kpi({ label: 'Full balance', value: money(rtSum(all, rtBalance)), sub: 'if everyone cleared the loan', cls: 'k-violet' })}
     </div>
     <div class="form-hint" style="margin-bottom:8px">Tick borrowers to print only those. With nothing ticked, everyone in the list is printed.
       <button class="btn btn-ghost btn-sm rt-untick hidden" onclick="_rtPick.clear(); rtUpdatePicks()">✕ Untick all</button></div>
     <div class="card rt-gap"><div class="table-wrap"><table class="data-table">
       <thead><tr><th class="td-check">${rtTickHtml(all, 'Tick everyone')}</th><th>#</th><th>Borrower</th><th>Phone</th><th>Vehicle</th><th class="num">EMI</th><th>Last paid</th><th class="num">Overdue</th><th class="num">Balance</th></tr></thead>
       <tbody>${groups.map(g => `
-        <tr class="rt-place"><td class="td-check">${rtTickHtml(g.items, 'Tick everyone in ' + g.name)}</td><td colspan="6">📍 ${esc(g.name)} (${g.items.length})${g.away ? ` <span class="rt-away">${g.away}</span>` : ''}</td><td class="num">${money(rtSum(g.items, rtOwed))}</td><td class="num">${money(rtSum(g.items, s => s.remaining))}</td></tr>
+        <tr class="rt-place"><td class="td-check">${rtTickHtml(g.items, 'Tick everyone in ' + g.name)}</td><td colspan="6">📍 ${esc(g.name)} (${g.items.length})${g.away ? ` <span class="rt-away">${g.away}</span>` : ''}</td><td class="num">${money(rtSum(g.items, rtOwed))}</td><td class="num">${money(rtSum(g.items, rtBalance))}</td></tr>
         ${g.items.map(s => `<tr onclick="showDetail(${s.borrower_id})" title="Open ${esc(s.name)}">
           <td class="td-check">${rtTickHtml([s], 'Tick ' + s.name)}</td><td>${++n}</td>
           <td><div class="ph-name">${thumbHtml(s)}<div><strong>${esc(s.name)}</strong> ${s.book_ref ? `<span class="book-ref-tag">${esc(s.book_ref)}</span>` : ''}
