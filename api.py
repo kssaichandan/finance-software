@@ -1101,7 +1101,7 @@ class API:
                        + urllib.parse.urlencode({**params, **extra}))
                 if url not in self._find_cache:
                     try:
-                        req = urllib.request.Request(url, headers={"User-Agent": "FinanceTracker/1.42"})
+                        req = urllib.request.Request(url, headers={"User-Agent": "FinanceTracker/1.43"})
                         with urllib.request.urlopen(req, timeout=10) as res:
                             found = json.load(res)
                         self._find_cache[url] = [

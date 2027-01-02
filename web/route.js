@@ -12,9 +12,10 @@
 // links hold the user's manual corrections. Addresses without one are matched
 // to the village list by vilMatch (villages.js).
 // mode 'around' = everyone within `radius` km of the place `hub`, in every
-// direction; 'between' = from → to.
+// direction; 'between' = from → to; 'all' = every village with no km limit, in
+// the order `sort`: 'near' = nearest to `hub` first, 'az' = by name.
 // ownRadius / ownKm: "Custom…" is chosen, so the box to type the km is shown.
-const RT_START = { mode: 'around', hub: '', radius: 50, ownRadius: false, from: '', to: '', show: 'overdue', km: 5, ownKm: false };
+const RT_START = { mode: 'around', sort: 'near', hub: '', radius: 50, ownRadius: false, from: '', to: '', show: 'overdue', km: 5, ownKm: false };
 let _rt = { ...RT_START, view: 'list' };
 let _rtData = { routes: [], links: {}, pins: {}, places: [] };
 let _rtList = [];          // all borrower summaries
@@ -114,10 +115,20 @@ function rtAround(at) {
     .filter(x => x[0] <= _rt.radius).sort((a, b) => a[0] - b[0]).map(x => x[1]);
 }
 
+// Every saved place, in the chosen order; places with no location come last.
+// The '' at the end stands for borrowers whose village is not known, so that
+// nobody is missing from this list.
+function rtAll() {
+  const places = rtPlaces(), c = _rt.sort === 'near' && _rtData.pins[_rt.hub];
+  const km = k => c && _rtData.pins[k] ? vilKm(c, _rtData.pins[k]) : c ? 1e9 : 0;
+  return [...[...places].map(([k, name]) => [km(k), name, k])
+    .sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1])).map(x => x[2]), ''];
+}
+
 // "12 km north-east" of the centre; '' for the centre itself and between two places.
 const RT_DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 function rtAway(key) {
-  const a = _rt.mode === 'around' && _rtData.pins[_rt.hub], b = _rtData.pins[key];
+  const a = _rt.mode !== 'between' && _rtData.pins[_rt.hub], b = _rtData.pins[key];
   if (!a || !b || key === _rt.hub) return '';
   const deg = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI;
   return `${Math.max(1, Math.round(vilKm(a, b)))} km ${RT_DIRS[Math.round((deg + 360) / 45) % 8]}`;
@@ -125,6 +136,7 @@ function rtAway(key) {
 
 // The place keys the screen is about, or null while nothing is chosen yet.
 function rtChosen() {
+  if (_rt.mode === 'all') return rtAll();
   if (_rt.mode === 'around') return _rt.hub ? rtAround(_rt.hub) : null;
   return _rt.from && _rt.to ? rtBetween(_rt.from, _rt.to) : null;
 }
@@ -154,7 +166,7 @@ function rtStops(keys) {
   });
   return [...by].map(([key, items]) => ({
     key,
-    name: places.get(key),
+    name: places.get(key) || 'Village not known',
     away: rtAway(key),
     items: items.sort((a, b) => b.overdue_amount - a.overdue_amount || a.name.localeCompare(b.name)),
   }));
@@ -237,7 +249,7 @@ function typeRouteKm(what, el) {
 function drawRoute() {
   cbHide();
   const places = rtPlaces();
-  const around = _rt.mode === 'around';
+  const around = _rt.mode === 'around', all = _rt.mode === 'all';
   if (!places.has(_rt.hub) || !_rtData.pins[_rt.hub]) _rt.hub = '';
   if (!places.has(_rt.from)) _rt.from = '';
   const reach = [...places.keys()].filter(k => _rt.from && (rtParts(_rt.from, k).length || (_rtData.pins[_rt.from] && _rtData.pins[k])));
@@ -247,7 +259,7 @@ function drawRoute() {
     <div class="page-header">
       <div>
         <div class="page-title">🛣 Route List</div>
-        <div class="page-subtitle">${around ? 'Every borrower around a place, in all directions, nearest first' : 'Pick two places to see every borrower between them, in road order'}</div>
+        <div class="page-subtitle">${all ? 'Every village and all its borrowers, with no km limit' : around ? 'Every borrower around a place, in all directions, nearest first' : 'Pick two places to see every borrower between them, in road order'}</div>
       </div>
       <div class="header-actions">
         <button class="btn btn-outline" onclick="clearRoute()" title="Place, distance, filters and ticks go back to the start">✕ Clear all</button>
@@ -255,8 +267,14 @@ function drawRoute() {
       </div>
     </div>
     ${places.size ? `
-      <div class="chip-row">${[['around', '🎯 Around a place'], ['between', '🛣 Between two places']].map(([k, l]) => `<button class="qchip ${_rt.mode === k ? 'active' : ''}" data-mode="${k}" onclick="setRouteMode('${k}')">${l}</button>`).join('')}</div>
-      ${around ? `<div class="col-custom">
+      <div class="chip-row">${[['around', '🎯 Around a place'], ['all', '🏘 All villages'], ['between', '🛣 Between two places']].map(([k, l]) => `<button class="qchip ${_rt.mode === k ? 'active' : ''}" data-mode="${k}" onclick="setRouteMode('${k}')">${l}</button>`).join('')}</div>
+      ${all ? `<div class="col-custom">
+        <label for="rt-sort">Order of villages</label>
+        <select class="filter-select" id="rt-sort" onchange="_rt.sort=this.value; drawRoute()">
+          <option value="near" ${_rt.sort === 'near' ? 'selected' : ''}>Nearest first</option>
+          <option value="az" ${_rt.sort === 'az' ? 'selected' : ''}>A to Z</option></select>
+        ${_rt.sort === 'near' ? `<label for="rt-hub">from</label>${rtComboHtml('hub', places)}` : ''}
+      </div>` : around ? `<div class="col-custom">
         <label for="rt-radius">Within</label>
         ${rtKmHtml('radius', 'Straight-line distance, not road distance')}
         <label for="rt-hub">of</label>${rtComboHtml('hub', places)}
@@ -437,7 +455,7 @@ function rtResultHtml() {
   const warn = lost.length ? `<div class="rt-warn">⚠ <b>${lost.length}</b> not counted: ${[...new Set(lost)].map(k => esc(places.get(k))).join(', ')} ${new Set(lost).size > 1 ? 'have' : 'has'} no location yet. Set it in the Map view.</div>` : '';
   if (!all.length) {
     return `${warn}<div class="card rt-gap"><div class="empty-state"><h3>No borrowers to show here</h3>
-      <p>Nobody ${_rt.mode === 'around' ? `within ${_rt.radius} km of ${esc(rtPlaces().get(_rt.hub))}` : 'between these places'} matches “${esc(rtShowLabel())}”.</p></div></div>`;
+      <p>Nobody ${_rt.mode === 'all' ? 'in any village' : _rt.mode === 'around' ? `within ${_rt.radius} km of ${esc(rtPlaces().get(_rt.hub))}` : 'between these places'} matches “${esc(rtShowLabel())}”.</p></div></div>`;
   }
   let n = 0;
   return `${warn}
@@ -499,7 +517,7 @@ function rtAddressHtml(places) {
   const noAddress = blank.length ? `<tr><td class="t-muted">No address typed</td><td>${people(blank)}</td><td class="t-muted">Open the borrower and add the address</td></tr>` : '';
   const hidden = loans(need) + blank.length;
   return `
-    ${hidden && places.size ? `<div class="rt-warn">⚠ <b>${hidden}</b> running loan${hidden !== 1 ? 's have' : ' has'} no village yet, so ${hidden !== 1 ? 'they are' : 'it is'} in no route list. Choose the village below.</div>` : ''}
+    ${hidden && places.size ? `<div class="rt-warn">⚠ <b>${hidden}</b> running loan${hidden !== 1 ? 's have' : ' has'} no village yet, so ${hidden !== 1 ? 'they are' : 'it is'} ${_rt.mode === 'all' ? 'at the end, under “Village not known”' : 'in no route list'}. Choose the village below.</div>` : ''}
     ${part('need', `⚠ Village needed (${hidden} loan${hidden !== 1 ? 's' : ''})`, need, true, noAddress)}
     ${part('check', `❓ Check the village (${loans(check)} loan${loans(check) !== 1 ? 's' : ''})`, check, true)}
     ${part('ok', `✅ Village known (${loans(ok)} loans, ${ok.length} addresses)`, ok, false)}`;
@@ -622,7 +640,7 @@ function rtPrintable() {
 
 function rtTitle() {
   const p = rtPlaces();
-  const where = _rt.mode === 'around' ? `Within ${_rt.radius} km of ${p.get(_rt.hub)}` : `${p.get(_rt.from)} → ${p.get(_rt.to)}`;
+  const where = _rt.mode === 'all' ? 'All villages' : _rt.mode === 'around' ? `Within ${_rt.radius} km of ${p.get(_rt.hub)}` : `${p.get(_rt.from)} → ${p.get(_rt.to)}`;
   return `${where} · ${rtShowLabel()}${_rtPick.size ? ' · selected borrowers' : ''}`;
 }
 

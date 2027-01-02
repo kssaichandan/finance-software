@@ -16,9 +16,11 @@ let _rmSet = null;         // { key, results, draft: marker|null } while placing
 const rmPin = k => _rtData.pins[k];                       // [lat, lng] or undefined
 const rmLngLat = k => [rmPin(k)[1], rmPin(k)[0]];
 
-// The places shown: the chosen ones, or every saved place.
+// The places shown: the chosen ones, or every saved place. Key '' = borrowers
+// whose village is not known: in the side list only, and only if there are any.
+// "All villages" leaves out the ones with nobody, as its list does.
 function rmStops() {
-  return rtStops(rtChosen() || [...rtPlaces().keys()]);
+  return rtStops(rtChosen() || [...rtPlaces().keys()]).filter(s => s.items.length || (s.key && _rt.mode !== 'all'));
 }
 
 function rtMapHtml() {
@@ -28,6 +30,7 @@ function rtMapHtml() {
 }
 
 function rmHintHtml() {
+  if (_rt.mode === 'all') return 'Every village with its number of people. Click a pin to see who they are.';
   if (_rt.mode === 'around' && _rt.hub) return `The blue circle is ${_rt.radius} km from ${esc(rtPlaces().get(_rt.hub))} in every direction.`;
   const saved = !(_rt.from && _rt.to) || rtParts(_rt.from, _rt.to).length;
   return (saved ? 'The blue line joins the places of a saved route in order.' : 'The blue line is straight from place to place.') + ' It is not the exact road.';
@@ -50,13 +53,13 @@ function rmSideHtml() {
       <div class="rm-head form-hint">Search data © OpenStreetMap contributors</div>`;
   }
   const stops = rmStops();
-  const unset = stops.filter(s => !rmPin(s.key)).length;
+  const unset = stops.filter(s => s.key && !rmPin(s.key)).length;
   return `<div class="rm-head"><b>${stops.reduce((t, s) => t + s.items.length, 0)} borrowers · ${esc(rtShowLabel())}</b>
       ${unset ? `<div class="form-hint">${unset} place${unset !== 1 ? 's are' : ' is'} not on the map yet. Click “Set location”.</div>` : ''}</div>
-    ${stops.map(s => `<div class="rm-row"><button class="rm-stop" onclick="${rmPin(s.key) ? `openRouteStop('${s.key}')` : `startRoutePin('${s.key}')`}">
+    ${stops.map(s => `<div class="rm-row"><button class="rm-stop" onclick="${!s.key ? `document.querySelector('.rt-part-need').scrollIntoView()` : rmPin(s.key) ? `openRouteStop('${s.key}')` : `startRoutePin('${s.key}')`}">
         <span class="rm-dot ${rmColour(s)}">${s.items.length}</span>
         <span><b>${esc(s.name)}</b><span class="cell-sub">${rtSum(s.items, rtOwed) ? money(rtSum(s.items, rtOwed)) + ' overdue' : 'nothing overdue'}</span></span></button>
-        ${rmPin(s.key) ? '' : `<button class="btn btn-outline btn-sm" onclick="startRoutePin('${s.key}')">Set location</button>`}</div>`).join('')}`;
+        ${!s.key || rmPin(s.key) ? '' : `<button class="btn btn-outline btn-sm" onclick="startRoutePin('${s.key}')">Set location</button>`}</div>`).join('')}`;
 }
 
 function rmColour(s) {
@@ -134,7 +137,7 @@ function drawRouteMap() {
   if (map._rmReady) {
     let parts = rtParts(_rt.from, _rt.to);
     if (!parts.length) parts = _rt.from && _rt.to ? [[_rt.from, _rt.to]] : _rtData.routes.map(r => r.map(rtKey));
-    const lines = _rt.mode === 'around' ? (_rt.hub ? [rmCircle(_rt.hub, _rt.radius)] : [])
+    const lines = _rt.mode === 'all' ? [] : _rt.mode === 'around' ? (_rt.hub ? [rmCircle(_rt.hub, _rt.radius)] : [])
       : parts.map(p => p.filter(rmPin)).filter(p => p.length > 1).map(p => p.map(rmLngLat));
     const data = { type: 'FeatureCollection', features: lines
       .map(coordinates => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } })) };
@@ -149,7 +152,7 @@ function drawRouteMap() {
 
   // Move the camera only when the chosen stretch changes, not on every redraw.
   const circle = _rt.mode === 'around' && _rt.hub;
-  const fit = circle ? _rt.hub + '|' + _rt.radius : _rt.from + '|' + _rt.to;
+  const fit = _rt.mode === 'all' ? 'all' : circle ? _rt.hub + '|' + _rt.radius : _rt.from + '|' + _rt.to;
   if (stops.length && _rmFitFor !== fit && !_rmSet) {
     _rmFitFor = fit;
     const b = new _rmLib.LngLatBounds();

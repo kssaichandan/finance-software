@@ -21,7 +21,7 @@ from datetime import date, timedelta
 import db
 
 DEBOUNCE_SECS = 8.0          # wait this long after the last change before backing up
-RETAIN_DAYS = 60             # keep this many daily snapshots; prune older dated copies
+RETAIN_DAYS = 25             # keep this many daily snapshots; prune older dated copies
 RETRY_SECS = 45.0            # if a backup can't reach the folder, retry this often
 
 _dirty = threading.Event()
