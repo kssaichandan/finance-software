@@ -921,6 +921,8 @@ function requirePasswordThen(description, confirmMsg, action, opts) {
 }
 
 async function renderSettings() {
+  if (currentView !== 'settings') return;   // the user has already moved on
+  const my = _navSeq;
   await refreshHasPassword();
   let s = { business_name: '', text_size: 'normal', autobackup_enabled: false, autobackup_dir: '', last_backup_at: '' };
   try { s = await api('get_settings'); } catch (_) {}
@@ -928,6 +930,7 @@ async function renderSettings() {
   try { detected = await api('detect_sync_folders'); } catch (_) {}
   let abStatus = {};
   try { abStatus = await api('autobackup_status'); } catch (_) {}
+  if (staleNav(my)) return;
 
   const appCard = `
     <div class="card" style="padding:18px;margin-bottom:18px">
@@ -4972,10 +4975,15 @@ async function showPaymentSchedule(borrowerId) {
   if (!Array.isArray(schedule)) schedule = [];
 
   const { borrower: b, summary: s } = detail;
+  // Nothing is overdue or still to come on a closed loan: it was paid in full
+  // (a few rupees of rounding aside), or closed early with the rest let go.
+  if (s.closed) {
+    schedule = schedule.map(i => i.status === 'paid' ? i : { ...i, status: s.remaining < 0.01 ? 'paid' : 'closed' });
+  }
 
-  const statusIcon = { paid: '✅', overdue: '❌', upcoming: '⏳' };
-  const statusLabel = { paid: 'Paid', overdue: 'Overdue', upcoming: 'Upcoming' };
-  const rowCls = { paid: '', overdue: 'row-overdue', upcoming: '' };
+  const statusIcon = { paid: '✅', overdue: '❌', upcoming: '⏳', closed: '✔' };
+  const statusLabel = { paid: 'Paid', overdue: 'Overdue', upcoming: 'Upcoming', closed: 'Loan closed' };
+  const rowCls = { paid: '', overdue: 'row-overdue', upcoming: '', closed: '' };
 
   const rows = schedule.map(inst => `
     <tr class="${rowCls[inst.status]}">
@@ -5004,8 +5012,8 @@ async function showPaymentSchedule(borrowerId) {
 
       <div style="display:flex;gap:16px;margin:16px 0;flex-wrap:wrap">
         <span class="badge badge-success">✅ Paid: ${paid}</span>
-        <span class="badge badge-danger">❌ Overdue: ${overdue}</span>
-        <span class="badge badge-gray">⏳ Upcoming: ${upcoming}</span>
+        ${s.closed ? '<span class="badge badge-gray">✔ Loan closed</span>' : `<span class="badge badge-danger">❌ Overdue: ${overdue}</span>
+        <span class="badge badge-gray">⏳ Upcoming: ${upcoming}</span>`}
       </div>
 
       <div class="table-wrap">
